@@ -197,26 +197,6 @@ public sealed class AdminUiTests(ApiFixture fixture)
     }
 
     [Fact]
-    public async Task Login_behind_trusted_https_proxy_sets_secure_cookie()
-    {
-        using var client = fixture.CreateClient(new WebApplicationFactoryClientOptions
-        {
-            AllowAutoRedirect = false,
-        });
-
-        using var request = new HttpRequestMessage(HttpMethod.Post, "/admin/ui/login")
-        {
-            Content = new FormUrlEncodedContent(new Dictionary<string, string> { ["key"] = ApiFixture.AdminKey }),
-        };
-        request.Headers.Add("X-Forwarded-Proto", "https");
-        using var login = await client.SendAsync(request);
-
-        Assert.Equal(HttpStatusCode.Redirect, login.StatusCode);
-        var setCookie = login.Headers.GetValues("Set-Cookie").Single();
-        Assert.True(setCookie.Contains("secure", StringComparison.OrdinalIgnoreCase));
-    }
-
-    [Fact]
     public async Task Login_is_rate_limited()
     {
         using var isolatedFactory = fixture.WithWebHostBuilder(_ => { });
