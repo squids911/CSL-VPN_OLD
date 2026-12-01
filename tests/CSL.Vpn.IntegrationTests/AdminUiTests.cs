@@ -115,7 +115,7 @@ public sealed class AdminUiTests(ApiFixture fixture)
             {
                 Content = new FormUrlEncodedContent(new Dictionary<string, string>
                 {
-                    ["csrf"] = csrf2,
+                    ["csrf"] = csrfAfterRename,
                     ["displayName"] = "Renamed UI device",
                 }),
             }, cookie)))
