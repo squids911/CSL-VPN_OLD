@@ -56,15 +56,14 @@ var
   ExitCode, I: Integer;
 begin
   Result := '';
+  RunSc('stop "CSL VPN Service"', ExitCode);
   RunSc('stop "CSL VPN Agent"', ExitCode);
   RunSc('stop "CSL VPN Client"', ExitCode);
+  RunSc('delete "CSL VPN Service"', ExitCode);
   RunSc('delete "CSL VPN Agent"', ExitCode);
   RunSc('delete "CSL VPN Client"', ExitCode);
-  for I := 0 to 19 do
-  begin
-    if not FileExists(ExpandConstant('{autopf}\CSL VPN\agent\CSL.Vpn.WindowsService.exe')) then Break;
-    Sleep(500);
-  end;
+  { Give SCM time to stop old service processes before replacing binaries. }
+  Sleep(2000);
   DelTree(ExpandConstant('{autopf}\CSL VPN\agent'), True, True, True);
 end;
 
