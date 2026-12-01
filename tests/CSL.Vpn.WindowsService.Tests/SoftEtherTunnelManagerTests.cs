@@ -19,11 +19,12 @@ public sealed class SoftEtherTunnelManagerTests
     }
 
     [Fact]
-    public void Password_arguments_request_radius_auth()
+    public void Password_arguments_request_radius_auth_without_embedding_the_secret()
     {
-        var args = SoftEtherTunnelManager.BuildPasswordArguments("CSLVPN", "secret-token");
-        Assert.Contains("/PASSWORD:secret-token", args);
-        Assert.Contains("/TYPE:radius", args);
+        var args = SoftEtherTunnelManager.BuildPasswordArguments("CSLVPN");
+        Assert.Equal("AccountPasswordSet CSLVPN /TYPE:radius", args);
+        Assert.DoesNotContain("/PASSWORD:", args);
+        Assert.DoesNotContain("secret-token", args);
     }
 
     [Fact]
