@@ -43,6 +43,12 @@ public sealed class ManagementApiClient
         SendAuthorizedAsync<DeviceProfile>(
             HttpMethod.Get, "api/v1/device", deviceCredential, null, cancellationToken);
 
+    public Task<SoftEtherCredentials> GetSoftEtherCredentialsAsync(
+        string deviceCredential,
+        CancellationToken cancellationToken = default) =>
+        SendAuthorizedAsync<SoftEtherCredentials>(
+            HttpMethod.Get, "api/v1/device/vpn-credentials", deviceCredential, null, cancellationToken);
+
     public Task<SessionLease> StartSessionAsync(
         string deviceCredential,
         VpnProtocol protocol,
@@ -122,4 +128,3 @@ public sealed class ManagementApiClient
 
     private sealed record DisconnectResult(
         [property: System.Text.Json.Serialization.JsonPropertyName("status")] string Status);
-}
