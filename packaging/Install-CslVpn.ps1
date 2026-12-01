@@ -7,8 +7,11 @@ $installRoot = $PSScriptRoot
 $dataDir = Join-Path $env:ProgramData 'CSL VPN'
 $agentExe = Join-Path $installRoot 'agent\CSL.Vpn.WindowsService.exe'
 $trayExe = Join-Path $installRoot 'tray\CSL.Vpn.WindowsTray.exe'
-$softEtherDir = Join-Path $installRoot 'softether'
-$vpnClientExe = Join-Path $softEtherDir 'vpnclient_x64.exe'
+$softEtherPayload = Join-Path $installRoot 'softether'
+$vpnClientFile = Get-ChildItem -Path $softEtherPayload -Filter 'vpnclient_x64.exe' -File -Recurse | Select-Object -First 1
+if (-not $vpnClientFile) { throw 'Bundled SoftEther vpnclient_x64.exe is missing.' }
+$vpnClientExe = $vpnClientFile.FullName
+$softEtherDir = $vpnClientFile.Directory.FullName
 $serviceName = 'CSL VPN Agent'
 
 foreach ($required in @($agentExe, $trayExe, $vpnClientExe, (Join-Path $softEtherDir 'hamcore.se2'))) {

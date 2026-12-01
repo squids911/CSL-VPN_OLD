@@ -54,14 +54,32 @@ New-Item -ItemType Directory -Force $extract | Out-Null
 & $sevenZip x -y "-o$extract" $softEtherSetup | Out-Host
 if ($LASTEXITCODE -ne 0) { throw "SoftEther extraction failed: $LASTEXITCODE" }
 
-$vpnClient = Get-ChildItem -Path $extract -Filter 'vpnclient_x64.exe' -File -Recurse | Select-Object -First 1
+$softEtherStage = Join-Path $stage 'softether'
+Copy-Item -Path (Join-Path $extract '*') -Destination $softEtherStage -Recurse -Force
+
+$vpnClient = Get-ChildItem -Path $softEtherStage -Filter 'vpnclient_x64.exe' -File -Recurse | Select-Object -First 1
 if (-not $vpnClient) { throw 'vpnclient_x64.exe is missing from the SoftEther payload.' }
-Copy-Item -Path (Join-Path $vpnClient.Directory.FullName '*') -Destination (Join-Path $stage 'softether') -Recurse -Force
-foreach ($required in 'vpnclient_x64.exe', 'hamcore.se2') {
-    if (-not (Test-Path (Join-Path $stage "softether\$required"))) { throw "Missing SoftEther file: $required" }
+$softEtherRoot = $vpnClient.Directory.FullName
+
+# SoftEther's setup container may place hamcore and vpncmd in a sibling folder.
+# Copy the runtime files beside vpnclient_x64.exe so the service and vpncmd can
+# resolve hamcore.se2 regardless of the archive's original directory layout.
+$hamcore = Get-ChildItem -Path $softEtherStage -Filter 'hamcore.se2' -File -Recurse | Select-Object -First 1
+if (-not $hamcore) {
+    $listing = (Get-ChildItem -Path $softEtherStage -File -Recurse | Select-Object -First 30 -ExpandProperty FullName) -join [Environment]::NewLine
+    throw "hamcore.se2 is missing from the SoftEther payload. Extracted files:$([Environment]::NewLine)$listing"
 }
-if (-not (Test-Path (Join-Path $stage 'softether\vpncmd.exe')) -and -not (Test-Path (Join-Path $stage 'softether\vpncmd_x64.exe'))) {
-    throw 'vpncmd.exe is missing from the SoftEther payload.'
+if ($hamcore.Directory.FullName -ne $softEtherRoot) {
+    Copy-Item -Path $hamcore.FullName -Destination (Join-Path $softEtherRoot 'hamcore.se2') -Force
+}
+
+$vpnCmd = Get-ChildItem -Path $softEtherStage -Filter 'vpncmd_x64.exe' -File -Recurse | Select-Object -First 1
+if (-not $vpnCmd) {
+    $vpnCmd = Get-ChildItem -Path $softEtherStage -Filter 'vpncmd.exe' -File -Recurse | Select-Object -First 1
+}
+if (-not $vpnCmd) { throw 'vpncmd.exe is missing from the SoftEther payload.' }
+if ($vpnCmd.Directory.FullName -ne $softEtherRoot) {
+    Copy-Item -Path $vpnCmd.FullName -Destination (Join-Path $softEtherRoot $vpnCmd.Name) -Force
 }
 
 Copy-Item (Join-Path $PSScriptRoot 'Install-CslVpn.ps1') $stage
