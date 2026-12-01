@@ -14,7 +14,7 @@ if [[ ! -f "$STATE_ROOT/current-tag" ]]; then
   chmod 0644 "$STATE_ROOT/current-tag"
 fi
 if [[ ! -f "$STATE_ROOT/status.json" ]]; then
-  printf '{"status":"ready","message":"Weekly GitHub update checks are enabled; use the admin button to check now."}\\n' >"$STATE_ROOT/status.json"
+  printf '{"status":"ready","message":"Weekly GitHub update checks are enabled; use the admin button to check now."}\n' >"$STATE_ROOT/status.json"
   chmod 0644 "$STATE_ROOT/status.json"
 fi
 install -o root -g root -m 0750 "$REPO_ROOT/deploy/update-server.sh" "$DEPLOY_ROOT/deploy/update-server.sh"
