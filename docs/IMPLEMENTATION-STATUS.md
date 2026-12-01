@@ -1,71 +1,97 @@
 # Implementation status
 
-Updated: 2026-11-16
+Updated: 2026-12-01  
+Active branch: `develop`  
+Reviewed HEAD: `690c6ba839ee9321ca1f2d05c8d25a8d1675a3f0`
 
-## Committed to develop
+This document describes code present in the repository. It does not imply that a component has been deployed or validated against the live VPN host.
 
-### Server
-- Go 1.27.3 module and Linux container build.
-- HTTP server lifecycle, structured request logging, security response headers.
-- PostgreSQL connection/readiness handling.
-- Initial schema for sites, devices, unique device names/fingerprints, VPN addresses, exclusive live sessions, and audit events.
-- Liveness, readiness, and API version endpoints.
-- Device enrollment, persistent IP allocation, credential hashing, session leases, heartbeats, exclusive active-session enforcement, and 14-day inactive-device cleanup.
-- Enrollment/session API validation tests and additional database indexes/constraints.
-- Windows service performs HTTPS enrollment using its per-device one-time code.
+## Implemented in source
 
-### Windows client
-- .NET 10 shared protocol/transport model.
-- Windows Service host shell.
-- System-tray application shell.
-- HTTPS management API client for enrollment, device profile, session start, and heartbeat.
-- DPAPI-protected persistent device identity and client-generated credential.
-- Windows service performs idempotent first enrollment and retains the assigned address.
-- Build workflow for Linux server and Windows client.
+### Control plane (Go + PostgreSQL)
 
-### Control-plane API now committed
-- Admin-protected issuance of single-use, expiring enrollment codes bound to device names.
-- Transactional enrollment-token consumption with SHA-256 fingerprint validation.
-- Transactional VPN IP allocation from `10.255.0.2` through `10.255.3.254`.
-- Client-generated persistent per-device credential; server stores only SHA-256 hash.
-- Idempotent enrollment when the same device fingerprint and credential are presented again.
-- Device-authenticated session lease creation and heartbeat.
-- Exclusive unexpired session enforcement and stale lease cleanup.
-- Hourly 14-day inactive-device expiry with audit event and IP reclamation.
-- HTTP validation tests for enrollment and credential-gated session routes, deterministic MAC allocation, and provisioning-worker credential isolation.
-- Transactional provisioning outbox for DHCP reservation and SoftEther account setup.
-- Stable per-device locally administered VPN MAC allocation and authenticated device-profile delivery.
-- Dedicated provisioner-worker credential, leased job-claim API with an explicit job-type allowlist, and completion/failure acknowledgement API with audit events.
-- First VPN-host agent milestone: Linux worker polls the control plane over HTTPS and claims only DHCP reservation jobs.
-- DHCP reservation worker validates UUID/IP/MAC payloads, limits addresses to the VPN /22 allocation pool, atomically maintains a dedicated dnsmasq include file, validates dnsmasq configuration, restarts dnsmasq, and restores the previous file if applying the new configuration fails.
-- CI now builds and publishes a separate Linux x64 VPN-host agent artifact.
-- Added a hardened systemd unit and a token-free environment-file example for VPN-host deployment.
-- Windows Service fails closed until server-side provisioning reports ready.
+- HTTP lifecycle, structured request logging, security headers, liveness/readiness/version endpoints.
+- PostgreSQL schema for sites, devices, address assignments, exclusive session leases, audit events, provisioning jobs, and per-device VPN secrets.
+- Single-use, expiring enrollment tokens bound to a device name; admin-protected token issuance.
+- Device enrollment with fingerprint/credential validation, stable VPN IP allocation from the configured `10.255.0.0/22` pool, deterministic locally administered MAC assignment, and idempotent re-enrollment for the same identity/credential.
+- Device credential authentication; server stores a SHA-256 hash rather than the plaintext credential.
+- Exclusive session leases, heartbeat renewal, explicit disconnect, and stale lease handling.
+- Background expiration of registrations inactive for 14 days, with audit event and address reclamation.
+- Transactional provisioning outbox for DHCP reservation and SoftEther account jobs.
+- Dedicated provisioner bearer credential; leased jobs, worker ownership checks, completion/failure acknowledgement, and audit events.
+- Authenticated device profile endpoint: `GET /api/v1/device`.
+- Authenticated VPN credential endpoint: `GET /api/v1/device/vpn-credentials`; returns per-device SoftEther credentials only when provisioning state is `ready`.
+- SoftEther passwords are generated per device and encrypted at rest using AES-256-GCM with device UUID as associated data. The server requires `CSLVPN_SECRETS_KEY` (32 bytes encoded as 64 hex characters).
 
-## Not implemented yet
+### Linux VPN-host agent
 
-- Device re-enrollment/recovery flow that safely preserves the existing credential and address.
-- SoftEther account provisioning and secure per-device credential delivery (DHCP worker is implemented, but it deliberately leaves SoftEther jobs queued).
-- SoftEther adapter and isolated Virtual Hub provisioning.
-- Native WireGuard adapter and TCP encapsulation adapter.
-- Restricted service/tray IPC.
-- Connection orchestration, automatic transport selection, and reconnect.
-- Admin UI, installer/updater, signing, packaging, and end-to-end tests.
+- Polls the control plane over HTTPS and claims explicitly allowed job types.
+- DHCP reservation worker validates UUID/IP/MAC, updates only the dedicated dnsmasq include file atomically, validates configuration, restarts dnsmasq, and restores the previous file on failure.
+- SoftEther account worker is present and opt-in. It is enabled only when `CSLVPN_SOFTETHER_VPNCMD` is configured; it validates job payload/device identity/credentials and invokes a fixed `vpncmd` binary without a shell.
+- SoftEther hub admin password is read from a protected file; account passwords are passed through stdin and redacted from error output.
+- Worker polls every five seconds; job operation timeout is 30 seconds; server-side job lease is 60 seconds.
 
-## Transport implementation rules
+### Windows client (.NET 10)
 
-- SoftEther Stable Edition is used as the L2 engine; UDP acceleration is not advertised as pure UDP-only because SoftEther retains TCP control/session traffic.
-- WireGuard remains the native UDP engine. TCP mode is a separate adapter carrying already-encrypted WireGuard datagrams; no custom cryptography is introduced.
-- Do not bridge the production LAN interface. The first SoftEther hub remains isolated.
-- The configured public port 28457 is a target, not a verified shared listener configuration. Validate every listener with socket inspection and packet capture before firewall changes.
+- Separate `CSLVpn.Client.Core`, `CSLVpn.Service`, and `CSLVpn.Tray` projects.
+- HTTPS-only management API client for enrollment, device profile, session start, heartbeat, and disconnect.
+- Client-generated persistent device identity and 256-bit credential protected with Windows DPAPI.
+- Windows Service performs first enrollment and validates device ID, assigned address, VPN prefix, MAC, active status, and provisioning-ready status.
+- Tray application is currently a shell; restricted Service/Tray IPC is not implemented.
 
-## Release baselines
+## Not implemented / not verified
 
-- SoftEther VPN Stable: 4.44 Build 9807 RTM.
-- Go: 1.27.3.
-- Windows client target: .NET 10 LTS (10.0.14 servicing baseline; CI resolves the current 10.0.x SDK).
-- WireGuard: official WireGuard for Windows / WireGuardNT and native Linux WireGuard tools.
+- The Windows Service does not yet retrieve/use the SoftEther credentials endpoint or launch a SoftEther client connection.
+- No completed Windows SoftEther adapter/engine integration or verified Ethernet frame forwarding.
+- No completed end-to-end L2 connectivity test between two Windows clients.
+- No automatic transport selection/fallback or reconnect supervisor.
+- No WireGuard Windows integration and no WireGuard-over-TCP adapter.
+- No Service/Tray IPC contract or authorization boundary.
+- No device recovery/re-enrollment flow for lost/corrupt local identity.
+- No admin web UI, signed installer/updater, code signing, or production packaging.
+- No production threat-model review, load test, or recovery test evidence.
+- The CI workflow exists, but its latest run has not been verified as successful in this status update.
+- The pinned SoftEther `vpncmd` command syntax and stdin behavior still require validation against the installed 4.44 Build 9807 binary.
 
-## Build status
+## API contract snapshot
 
-The GitHub Actions workflow builds the control-plane server, Linux DHCP provisioning agent, and Windows client. The latest run must complete successfully before calling the new agent build-verified. No production installer or live VPN connection is claimed at this stage.
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/health/live` | Process liveness |
+| GET | `/health/ready` | PostgreSQL readiness |
+| GET | `/api/v1/version` | API version/status |
+| POST | `/api/v1/admin/enrollment-tokens` | Issue one-time device enrollment token |
+| POST | `/api/v1/enroll` | Enroll a device |
+| GET | `/api/v1/device` | Authenticated device profile |
+| GET | `/api/v1/device/vpn-credentials` | Ready-only SoftEther credentials |
+| POST | `/api/v1/sessions` | Create exclusive session lease |
+| POST | `/api/v1/heartbeat` | Renew session lease |
+| POST | `/api/v1/sessions/disconnect` | Close session lease |
+| POST | `/api/v1/agent/provisioning/claim` | Claim DHCP/SoftEther provisioning job |
+| POST | `/api/v1/agent/provisioning/jobs/{id}/complete` | Acknowledge job result |
+
+## Transport decisions
+
+- Engine and underlay transport are separate settings.
+- SoftEther TCP mode: disable UDP acceleration and verify the actual packet flow.
+- SoftEther UDP-accelerated mode: UDP data acceleration plus required TCP control/session traffic; never label it pure UDP-only.
+- WireGuard UDP: native protocol transport.
+- WireGuard TCP: future outer adapter carrying encrypted WireGuard datagrams; not native WireGuard functionality.
+- Port `28457` is a deployment target, not a verified common listener for all engines. Inspect sockets and packet captures before firewall changes.
+- Do not assign a VPN default gateway or bridge the production LAN.
+
+## Next implementation milestones
+
+1. **Windows Service ↔ management API completion:** fetch SoftEther credentials only after provisioning-ready, validate response identity, and avoid logging secrets.
+2. **SoftEther client lifecycle:** locate/configure the pinned client, create or validate the isolated virtual adapter/account, connect/disconnect, and report precise state.
+3. **Session supervision:** create/renew/release server leases in sync with actual engine state; reconnect after network changes and service restart.
+4. **Restricted IPC + Tray:** define a versioned named-pipe protocol, ACL it to the service identity and interactive user, and keep secrets inside the Service.
+5. **Integration tests:** two Windows clients, L2 broadcast/unicast, no default route, TCP/UDP behavior, sleep/resume, server restart, and provisioning failure recovery.
+6. **WireGuard, admin UI, packaging, security review, and release gates.**
+
+## Build baselines
+
+- Go module: see `server/go.mod`.
+- Windows target: .NET 10.
+- SoftEther: Stable Edition `4.44-9807-rtm`.
+- Linux worker target: linux/amd64.
