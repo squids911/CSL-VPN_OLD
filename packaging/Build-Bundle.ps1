@@ -107,7 +107,7 @@ $iscc = if ($isccCommand) { $isccCommand.Source } else { Join-Path ([Environment
 if (-not (Test-Path $iscc)) { throw 'Inno Setup 6 compiler was not found.' }
 
 $numericVersion = ($Version -replace '^[vV]', '') -replace '-.*$', ''
-if ($numericVersion -notmatch '^\d+\.\d+\.\d+(\.\d+)?
+if ($numericVersion -notmatch '^\d+\.\d+\.\d+(\.\d+)?$') { throw "Invalid release version: $Version" }
 if (($numericVersion.Split('.')).Count -eq 3) { $numericVersion += '.0' }
 
 & $iscc "/DAppVersion=$Version" "/DFileVersion=$numericVersion" "/DStageDir=$stage" "/DOutputDir=$out" (Join-Path $PSScriptRoot 'CSL-VPN.iss')
