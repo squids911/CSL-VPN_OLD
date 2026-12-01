@@ -27,6 +27,14 @@ Remove-ItemProperty -Path $runKey -Name 'CSL VPN Tray' -ErrorAction SilentlyCont
 $markerPath = Join-Path $dataDir 'softether-managed-by-cslvpn.txt'
 $markerRoot = if (Test-Path $markerPath) { (Get-Content -Raw $markerPath).Trim() } else { '' }
 if ($markerRoot -and [string]::Equals($markerRoot, $installRoot, [StringComparison]::OrdinalIgnoreCase)) {
+    $softEtherExe = Join-Path $installRoot 'softether\vpnclient_x64.exe'
+    $softEtherService = Get-Service -Name 'SEVPNCLIENT' -ErrorAction SilentlyContinue
+    if ($softEtherService -and $softEtherService.Status -ne 'Stopped') {
+        Stop-Service -Name 'SEVPNCLIENT' -Force -ErrorAction SilentlyContinue
+    }
+    if (Test-Path $softEtherExe) {
+        Start-Process -FilePath $softEtherExe -ArgumentList '/uninstall' -WorkingDirectory (Split-Path $softEtherExe) -Wait -WindowStyle Hidden
+    }
     Remove-ServiceRegistration 'SEVPNCLIENT'
     Remove-Item -Force $markerPath -ErrorAction SilentlyContinue
 }
