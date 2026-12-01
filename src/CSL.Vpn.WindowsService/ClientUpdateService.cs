@@ -140,7 +140,6 @@ public sealed class ClientUpdateService(
             using var release = await JsonDocument.ParseAsync(
                 await releaseResponse.Content.ReadAsStreamAsync(cancellationToken), cancellationToken: cancellationToken);
             var root = release.RootElement;
-            File.WriteAllText(LastCheckPath, DateTimeOffset.UtcNow.ToString("O"));
             var tag = root.GetProperty("tag_name").GetString() ?? string.Empty;
             var releaseVersion = tag.TrimStart('v', 'V');
             var currentVersion = File.Exists(CurrentVersionPath)
@@ -155,6 +154,7 @@ public sealed class ClientUpdateService(
 
             if (latest <= installed)
             {
+                File.WriteAllText(LastCheckPath, DateTimeOffset.UtcNow.ToString("O"));
                 WriteStatus("current", $"Client is up to date ({currentVersion}).");
                 return;
             }
@@ -217,6 +217,7 @@ public sealed class ClientUpdateService(
                 WorkingDirectory = updateDirectory,
             };
             Process.Start(start);
+            File.WriteAllText(LastCheckPath, DateTimeOffset.UtcNow.ToString("O"));
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
