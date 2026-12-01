@@ -3,6 +3,7 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
 using CslVpn.Shared.Contracts;
+using CSL.Vpn.ControlPlane;
 using CSL.Vpn.ControlPlane.Security;
 using Npgsql;
 using Xunit;
