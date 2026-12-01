@@ -10,7 +10,7 @@ The x64 CSL-VPN-Setup EXE is a single setup package containing:
 - install and uninstall scripts;
 - third-party notices and the SoftEther Apache 2.0 license.
 
-The build downloads the SoftEther client from the official SoftEther download mirror, checks its Authenticode signature, extracts the signed package with 7-Zip, and embeds the client payload in the setup EXE. The end-user does not need to download or install SoftEther separately.
+The build downloads the SoftEther client from the official SoftEther download mirror, checks its Authenticode signature, extracts the signed package with 7-Zip, expands each length-prefixed zlib-compressed DATAFILE resource, validates the resulting x64 PE headers for vpnclient and vpncmd, and embeds the verified client payload in the setup EXE. The installer repeats the PE validation before registering any service, so a malformed payload is rejected before installation. The end-user does not need to download or install SoftEther separately.
 
 ## Install behavior
 
