@@ -29,12 +29,14 @@ public sealed class ClientIdentityStore(ILogger<ClientIdentityStore> logger, ICo
                 return null;
             }
 
+            RestrictDirectoryAcl(DirectoryPath);
+            RestrictFileAcl(IdentityFile);
             var identity = JsonSerializer.Deserialize<ClientIdentity>(File.ReadAllText(IdentityFile));
             return identity is { Credential.Length: > 0 } ? identity : null;
         }
-        catch (Exception exception) when (exception is IOException or JsonException or UnauthorizedAccessException)
+        catch (Exception exception)
         {
-            logger.LogWarning(exception, "Could not read the stored device identity; will enroll again.");
+            logger.LogWarning(exception, "Could not securely read the stored device identity; will enroll again.");
             return null;
         }
     }
