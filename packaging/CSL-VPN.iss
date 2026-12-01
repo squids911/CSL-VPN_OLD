@@ -71,6 +71,14 @@ begin
     MsgBox('CSL VPN requires 64-bit Windows 10, Windows 11, or Windows Server.', mbCriticalError, MB_OK);
 end;
 
+procedure StopAndDeleteService(const ServiceName: String);
+var
+  ResultCode: Integer;
+begin
+  Exec(ExpandConstant('{sys}\sc.exe'), 'stop "' + ServiceName + '"', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Exec(ExpandConstant('{sys}\sc.exe'), 'delete "' + ServiceName + '"', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   OldScript, PowerShellExe, Parameters: String;
@@ -86,6 +94,16 @@ begin
       Result := 'Could not stop the previous CSL VPN services before upgrading.'
     else if ResultCode <> 0 then
       Result := 'The previous CSL VPN services could not be removed. Reboot and retry setup.';
+  end;
+
+  if Result = '' then
+  begin
+    // Also handle the earlier ZIP-based installer, which did not copy its
+    // uninstaller script into Program Files.
+    StopAndDeleteService('CSL VPN Agent');
+    StopAndDeleteService('CSL VPN Client');
+    Exec(ExpandConstant('{sys}\sc.exe'), 'stop SEVPNCLIENT', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+    Sleep(2500);
   end;
 end;
 
