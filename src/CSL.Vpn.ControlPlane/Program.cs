@@ -18,6 +18,13 @@ builder.Services.AddSingleton(serviceProvider =>
 
 builder.Services.AddHostedService<CleanupService>();
 
+// The IP-binding reconciler starts before RADIUS. When enabled it clears
+// readiness flags first, then applies and verifies per-GUID SoftEther ACLs.
+builder.Services.AddHttpClient(nameof(CSL.Vpn.ControlPlane.Security.SoftEtherIpBindingService));
+builder.Services.AddSingleton<CSL.Vpn.ControlPlane.Security.SoftEtherIpBindingService>();
+builder.Services.AddHostedService(serviceProvider =>
+    serviceProvider.GetRequiredService<CSL.Vpn.ControlPlane.Security.SoftEtherIpBindingService>());
+
 // RADIUS facade for the VPN data plane: SoftEther delegates authentication
 // to this service (wildcard "*" user). Enabled only when Radius:SharedSecret
 // is configured; binds UDP inside the container and is published on loopback.
