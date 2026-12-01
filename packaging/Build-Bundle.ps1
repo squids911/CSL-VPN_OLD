@@ -107,7 +107,7 @@ $iscc = if ($isccCommand) { $isccCommand.Source } else { Join-Path ([Environment
 if (-not (Test-Path $iscc)) { throw 'Inno Setup 6 compiler was not found.' }
 
 $packageVersion = $Version -replace '^[vV]', ''
-$numericVersion = $packageVersion -replace '-.*
+$numericVersion = $packageVersion -replace '-.*$', ''
 if ($numericVersion -notmatch '^\d+\.\d+\.\d+(\.\d+)?$') { throw "Invalid release version: $Version" }
 if (($numericVersion.Split('.')).Count -eq 3) { $numericVersion += '.0' }
 
