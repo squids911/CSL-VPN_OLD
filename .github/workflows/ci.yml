@@ -50,6 +50,11 @@ jobs:
         run: |
           $setup = Get-Item packaging/out/CSL-VPN-Setup-1.0.0-ci.exe
           if ($setup.Length -lt 50MB) { throw 'Installer is unexpectedly small; SoftEther payload may be missing.' }
+          $line = Get-Content packaging/out/SHA256SUMS.txt | Where-Object { $_ -match "\s$([regex]::Escape($setup.Name))$" } | Select-Object -First 1
+          if (-not $line) { throw 'Installer checksum entry is missing.' }
+          $expected = ($line -split '\s+')[0].ToLowerInvariant()
+          $actual = (Get-FileHash $setup.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($expected -ne $actual) { throw "Installer SHA-256 mismatch. Expected $expected, got $actual." }
           Get-Content packaging/out/SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:
@@ -57,6 +62,8 @@ jobs:
           path: |
             packaging/out/CSL-VPN-Setup-1.0.0-ci.exe
             packaging/out/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 30
 
   integration:
     runs-on: ubuntu-latest
