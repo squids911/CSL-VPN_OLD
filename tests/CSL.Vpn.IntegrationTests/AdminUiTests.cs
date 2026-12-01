@@ -94,9 +94,49 @@ public sealed class AdminUiTests(ApiFixture fixture)
             new JsonSerializerOptions(JsonSerializerDefaults.Web));
         Assert.NotNull(enroll);
 
-        // Revoke the device through the UI.
+        // Heartbeat marks the device online; status is based on recent heartbeat, not an open session.
+        using (var heartbeat = new HttpRequestMessage(HttpMethod.Post, "/session/heartbeat"))
+        {
+            heartbeat.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", enroll.Credential);
+            using var heartbeatResponse = await client.SendAsync(heartbeat);
+            Assert.Equal(HttpStatusCode.OK, heartbeatResponse.StatusCode);
+        }
+
         var dashboard2 = await GetStringAsync(client, "/admin/ui/", cookie);
+        Assert.Contains("● Online", dashboard2);
+        Assert.Contains($"data-device=\"{enroll.DeviceId}\"", dashboard2);
+        Assert.Contains("data-rdp=", dashboard2);
+        Assert.Contains("/admin/ui/admin.js", dashboard2);
         var csrf2 = CsrfField.Match(dashboard2).Groups[1].Value;
+
+        // Rename is a CSRF-protected admin action and persists to the device row.
+        using (var rename = await client.SendAsync(WithCookie(
+            new HttpRequestMessage(HttpMethod.Post, $"/admin/ui/devices/{enroll.DeviceId}/name")
+            {
+                Content = new FormUrlEncodedContent(new Dictionary<string, string>
+                {
+                    ["csrf"] = csrf2,
+                    ["displayName"] = "Renamed UI device",
+                }),
+            }, cookie)))
+        {
+            Assert.Equal(HttpStatusCode.Redirect, rename.StatusCode);
+        }
+
+        var renamedDashboard = await GetStringAsync(client, "/admin/ui/", cookie);
+        Assert.Contains("Renamed UI device", renamedDashboard);
+        var rdp = await client.SendAsync(WithCookie(
+            new HttpRequestMessage(HttpMethod.Get, $"/admin/ui/devices/{enroll.DeviceId}/rdp"), cookie));
+        Assert.Equal(HttpStatusCode.OK, rdp.StatusCode);
+        Assert.Contains($"full address:s:{enroll.Address}", await rdp.Content.ReadAsStringAsync());
+
+        var logs = await client.SendAsync(WithCookie(
+            new HttpRequestMessage(HttpMethod.Get, $"/admin/ui/devices/{enroll.DeviceId}/logs"), cookie));
+        Assert.Equal(HttpStatusCode.OK, logs.StatusCode);
+        Assert.Contains("Connection logs", await logs.Content.ReadAsStringAsync());
+
+        // Revoke the device through the UI.
+        var csrfAfterRename = CsrfField.Match(renamedDashboard).Groups[1].Value;
         using (var revoke = await client.SendAsync(WithCookie(
             new HttpRequestMessage(HttpMethod.Post, $"/admin/ui/devices/{enroll.DeviceId}/revoke")
             {
