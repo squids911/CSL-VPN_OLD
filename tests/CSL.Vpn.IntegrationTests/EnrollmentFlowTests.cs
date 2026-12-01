@@ -214,10 +214,20 @@ public sealed class EnrollmentFlowTests(ApiFixture fixture)
 
         var initial = await PostAsync<EnrollResponse>(
             client, "/enroll", new EnrollRequest(NetworkPassword, "device-c", deviceId));
+
+        await using (var dataSource = NpgsqlDataSource.Create(ApiFixture.ConnectionString))
+        await using (var rename = dataSource.CreateCommand(
+            "UPDATE devices SET display_name = 'operator-renamed-device' WHERE id = @id"))
+        {
+            rename.Parameters.AddWithValue("id", deviceId);
+            await rename.ExecuteNonQueryAsync();
+        }
+
         var renewed = await PostAsync<EnrollResponse>(
             client, "/enroll", new EnrollRequest(NetworkPassword, "device-c", deviceId));
 
         Assert.Equal(initial.Address, renewed.Address);
+        Assert.Equal("operator-renamed-device", renewed.DisplayName);
         Assert.NotEqual(initial.Credential, renewed.Credential);
 
         using var oldCredential = await client.SendAsync(
