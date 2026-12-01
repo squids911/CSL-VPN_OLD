@@ -29,6 +29,7 @@ public sealed class RadiusServer(
 {
     private readonly string? _sharedSecret = configuration["Radius:SharedSecret"];
     private readonly int _port = configuration.GetValue("Radius:Port", 1812);
+    private readonly bool _requireIpBinding = configuration.GetValue("SoftEther:Enabled", false);
     private readonly FixedWindowRateLimiter _rateLimiter = new(new FixedWindowRateLimiterOptions
     {
         PermitLimit = 600,
@@ -138,6 +139,7 @@ public sealed class RadiusServer(
               AND dc.secret_hash = @hash
               AND dc.revoked_at IS NULL
               AND d.revoked_at IS NULL
+              AND (@requireIpBinding = FALSE OR d.vpn_policy_synced_at IS NOT NULL)
             LIMIT 1
             """;
 
@@ -145,6 +147,7 @@ public sealed class RadiusServer(
         await using var command = new NpgsqlCommand(sql, connection);
         command.Parameters.AddWithValue("id", deviceId);
         command.Parameters.AddWithValue("hash", TokenService.Hash(credential));
+        command.Parameters.AddWithValue("requireIpBinding", _requireIpBinding);
         return await command.ExecuteScalarAsync(cancellationToken) is not null;
     }
 }
