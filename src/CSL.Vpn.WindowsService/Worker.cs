@@ -54,6 +54,23 @@ public sealed class Worker(
     private async Task<bool> TickAsync(CancellationToken cancellationToken)
     {
         var identity = identityStore.TryLoad();
+        var deviceId = identity?.DeviceId ?? identityStore.LoadOrCreateDeviceId();
+        if (identityStore.IsRevoked(deviceId))
+        {
+            if (tunnel.Enabled)
+            {
+                await tunnel.DisconnectAsync(cancellationToken);
+            }
+
+            state.SetTunnel(tunnel.Enabled ? "down" : null);
+            state.Update(
+                "device_revoked",
+                message: "This device has been revoked. Contact the administrator.",
+                clearAddress: true);
+            PersistState();
+            return false;
+        }
+
         if (identity is null)
         {
             return await TryEnrollAsync(cancellationToken);
@@ -84,11 +101,15 @@ public sealed class Worker(
         if (heartbeat.Unauthorized)
         {
             logger.LogWarning(
-                "The control plane rejected the device credential; forgetting it and requesting the network password again.");
+                "The control plane rejected the device credential; marking device {DeviceId} as revoked.",
+                identity.DeviceId);
             await tunnel.DisconnectAsync(cancellationToken);
             state.SetTunnel(tunnel.Enabled ? "down" : null);
-            identityStore.Delete();
-            state.Update("credential_rejected", message: heartbeat.Error);
+            identityStore.MarkRevoked(identity.DeviceId);
+            state.Update(
+                "device_revoked",
+                message: "This device has been revoked. Contact the administrator.",
+                clearAddress: true);
             PersistState();
             return false;
         }
@@ -124,6 +145,18 @@ public sealed class Worker(
                 result.Value.DeviceId,
                 result.Value.Address);
             return false; // next tick starts heartbeats immediately
+        }
+
+        if (result.Error == "device_revoked")
+        {
+            identityStore.MarkRevoked(deviceId);
+            state.Update(
+                "device_revoked",
+                message: "This device has been revoked. Contact the administrator.",
+                clearAddress: true);
+            PersistState();
+            logger.LogWarning("Enrollment was rejected because device {DeviceId} is revoked.", deviceId);
+            return false;
         }
 
         var message = result.Error switch

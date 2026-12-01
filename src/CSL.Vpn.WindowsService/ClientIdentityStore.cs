@@ -21,6 +21,8 @@ public sealed class ClientIdentityStore(ILogger<ClientIdentityStore> logger, ICo
 
     private string DeviceIdFile => Path.Combine(DirectoryPath, "device-id.txt");
 
+    private string RevokedDeviceIdFile => Path.Combine(DirectoryPath, "revoked-device-id.txt");
+
     public ClientIdentity? TryLoad()
     {
         try
@@ -90,11 +92,59 @@ public sealed class ClientIdentityStore(ILogger<ClientIdentityStore> logger, ICo
             RestrictFileAcl(temporaryFile);
             File.Move(temporaryFile, IdentityFile, overwrite: true);
             File.WriteAllText(DeviceIdFile, identity.DeviceId.ToString("D"));
+            ClearRevoked(identity.DeviceId);
         }
         catch
         {
             TryDelete(temporaryFile);
             throw;
+        }
+    }
+
+    public bool IsRevoked(Guid deviceId)
+    {
+        try
+        {
+            return File.Exists(RevokedDeviceIdFile)
+                && Guid.TryParse(File.ReadAllText(RevokedDeviceIdFile).Trim(), out var revokedId)
+                && revokedId == deviceId;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            logger.LogWarning(exception, "Could not read the device revocation marker.");
+            return false;
+        }
+    }
+
+    public void MarkRevoked(Guid deviceId)
+    {
+        try
+        {
+            Directory.CreateDirectory(DirectoryPath);
+            RestrictDirectoryAcl(DirectoryPath);
+            File.WriteAllText(RevokedDeviceIdFile, deviceId.ToString("D"));
+            RestrictFileAcl(RevokedDeviceIdFile);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            logger.LogError(exception, "Could not persist the device revocation marker.");
+        }
+    }
+
+    public void ClearRevoked(Guid deviceId)
+    {
+        try
+        {
+            if (File.Exists(RevokedDeviceIdFile)
+                && Guid.TryParse(File.ReadAllText(RevokedDeviceIdFile).Trim(), out var revokedId)
+                && revokedId == deviceId)
+            {
+                File.Delete(RevokedDeviceIdFile);
+            }
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            logger.LogWarning(exception, "Could not clear the device revocation marker.");
         }
     }
 

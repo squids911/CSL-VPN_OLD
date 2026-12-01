@@ -78,10 +78,25 @@ internal sealed class TrayContext : ApplicationContext
                     ? tunnelElement.GetString()
                     : null;
 
+            var message = root.TryGetProperty("message", out var messageElement)
+                && messageElement.ValueKind == JsonValueKind.String
+                    ? messageElement.GetString()
+                    : null;
+            var statusText = status switch
+            {
+                "waiting_for_network_password" => "waiting for network password",
+                "enrollment_failed" => message ?? "registration failed",
+                "device_revoked" => "device revoked — contact administrator",
+                "heartbeat_failed" => "control plane unavailable",
+                "credential_rejected" => "credential rejected",
+                "connected" => "connected",
+                "enrolled" => "registered",
+                _ => status.Replace('_', ' '),
+            };
             var tunnelText = tunnel is null ? string.Empty : $"; VPN {tunnel}";
             var text = address is null
-                ? $"CSL VPN: {status}{tunnelText}"
-                : $"CSL VPN: {status}{tunnelText} ({address})";
+                ? $"CSL VPN: {statusText}{tunnelText}"
+                : $"CSL VPN: {statusText}{tunnelText} ({address})";
             return (status, text);
         }
         catch (Exception exception) when (exception is IOException or JsonException or UnauthorizedAccessException)
