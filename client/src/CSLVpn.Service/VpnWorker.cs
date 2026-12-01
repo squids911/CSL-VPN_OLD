@@ -58,7 +58,8 @@ public sealed class VpnWorker(
         var api = new ManagementApiClient(http, endpoint);
         var identityStore = new DeviceIdentityStore();
         var enrollment = new ManagementEnrollment(api, identityStore, logger);
-        var identity = await enrollment.EnsureEnrolledAsync(configuration["CSLVPN_BOOTSTRAP_TOKEN"], stoppingToken);
+        var identity = await enrollment.EnsureEnrolledAsync(ReadBootstrapToken(), stoppingToken);
+        DeleteBootstrapTokenFile();
 
         var profile = await api.GetDeviceProfileAsync(identity.DeviceCredential, stoppingToken);
         ValidateDeviceProfile(identity, profile);
@@ -105,6 +106,25 @@ public sealed class VpnWorker(
                 logger.LogWarning(ex, "Could not release CSL VPN session lease; it will expire automatically");
             }
         }
+    }
+
+
+    private static readonly string BootstrapTokenPath = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+        "CSL VPN", "enrollment-code.txt");
+
+    private static string? ReadBootstrapToken()
+    {
+        var envToken = Environment.GetEnvironmentVariable("CSLVPN_BOOTSTRAP_TOKEN");
+        if (!string.IsNullOrWhiteSpace(envToken)) return envToken.Trim();
+        if (!File.Exists(BootstrapTokenPath)) return null;
+        var token = File.ReadAllText(BootstrapTokenPath).Trim();
+        return token.Length == 0 ? null : token;
+    }
+
+    private static void DeleteBootstrapTokenFile()
+    {
+        if (File.Exists(BootstrapTokenPath)) File.Delete(BootstrapTokenPath);
     }
 
     private static void ValidateDeviceProfile(DeviceIdentity identity, DeviceProfile profile)
