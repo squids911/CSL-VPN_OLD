@@ -121,11 +121,11 @@ function Assert-X64PeExecutable([string]$Path) {
     $peOffset = [BitConverter]::ToInt32($bytes, 0x3C)
     if ($peOffset -lt 64 -or $peOffset + 6 -gt $bytes.Length -or
         [System.Text.Encoding]::ASCII.GetString($bytes, $peOffset, 4) -ne "PE`0`0") {
-        throw "SoftEther executable has an invalid PE header: $Path"
+        throw "Executable has an invalid PE header: $Path"
     }
     $machine = [BitConverter]::ToUInt16($bytes, $peOffset + 4)
     if ($machine -ne 0x8664) {
-        throw ("SoftEther executable is not AMD64 (PE machine 0x{0:X4}): {1}" -f $machine, $Path)
+        throw ("Executable is not AMD64 (PE machine 0x{0:X4}): {1}" -f $machine, $Path)
     }
 }
 
