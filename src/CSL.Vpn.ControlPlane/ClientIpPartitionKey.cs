@@ -10,10 +10,12 @@ public static class ClientIpPartitionKey
 {
     public static string Get(HttpContext context, string? trustedProxyIp)
     {
-        var remoteIp = context.Connection.RemoteIpAddress;
-        if (remoteIp is not null
-            && IPAddress.TryParse(trustedProxyIp, out var trustedProxy)
-            && remoteIp.Equals(trustedProxy))
+        var remoteIp = Normalize(context.Connection.RemoteIpAddress);
+        var trustedProxy = Normalize(IPAddress.TryParse(trustedProxyIp, out var parsedProxy)
+            ? parsedProxy
+            : null);
+
+        if (remoteIp is not null && trustedProxy is not null && remoteIp.Equals(trustedProxy))
         {
             var forwardedFor = context.Request.Headers["X-Forwarded-For"].ToString();
             var lastHop = forwardedFor.Split(',', StringSplitOptions.TrimEntries).LastOrDefault();
@@ -25,4 +27,7 @@ public static class ClientIpPartitionKey
 
         return remoteIp?.ToString() ?? "unknown";
     }
+
+    private static IPAddress? Normalize(IPAddress? address) =>
+        address?.IsIPv4MappedToIPv6 == true ? address.MapToIPv4() : address;
 }
