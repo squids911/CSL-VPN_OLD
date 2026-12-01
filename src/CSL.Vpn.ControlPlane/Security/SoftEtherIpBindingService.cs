@@ -174,6 +174,8 @@ public sealed class SoftEtherIpBindingService(
 
         var arpOption = options.FirstOrDefault(option =>
             string.Equals((string?)option["Name_str"], ArpOptionName, StringComparison.Ordinal));
+        var updateRequired = arpOption is null ||
+            Convert.ToUInt32(arpOption["Value_u32"], System.Globalization.CultureInfo.InvariantCulture) != 1;
         if (arpOption is null)
         {
             options.Add(new Dictionary<string, object?>
@@ -183,13 +185,16 @@ public sealed class SoftEtherIpBindingService(
                 ["Descrption_utf"] = "Apply IPv4 Access List rules to ARP packets"
             });
         }
-        else
+        else if (updateRequired)
         {
             arpOption["Value_u32"] = 1;
         }
 
-        await CallAsync(client, "SetHubAdminOptions",
-            new { HubName_str = _hubName, AdminOptionList = options }, cancellationToken);
+        if (updateRequired)
+        {
+            await CallAsync(client, "SetHubAdminOptions",
+                new { HubName_str = _hubName, AdminOptionList = options }, cancellationToken);
+        }
 
         var verified = await CallAsync(client, "GetHubAdminOptions",
             new { HubName_str = _hubName, AdminOptionList = Array.Empty<object>() }, cancellationToken);
