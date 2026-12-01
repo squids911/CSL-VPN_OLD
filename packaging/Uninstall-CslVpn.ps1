@@ -1,26 +1,39 @@
 #requires -RunAsAdministrator
-<#
-.SYNOPSIS
-  Removes the CSL VPN agent. Keeps C:\ProgramData\CSL VPN (device identity)
-  unless -Purge is given.
-#>
+[CmdletBinding()]
 param([switch]$Purge)
 
 $ErrorActionPreference = 'Stop'
-$serviceName = 'CSL VPN Agent'
+$installRoot = $PSScriptRoot
+$dataDir = Join-Path $env:ProgramData 'CSL VPN'
 
-$service = Get-Service -Name $serviceName -ErrorAction SilentlyContinue
-if ($service) {
-    Stop-Service $serviceName -Force -ErrorAction SilentlyContinue
-    sc.exe delete $serviceName | Out-Null
+function Remove-ServiceRegistration([string]$Name) {
+    $service = Get-Service -Name $Name -ErrorAction SilentlyContinue
+    if ($service -and $service.Status -ne 'Stopped') {
+        Stop-Service -Name $Name -Force -ErrorAction SilentlyContinue
+    }
+    & sc.exe delete $Name | Out-Null
+    $deadline = (Get-Date).AddSeconds(20)
+    do {
+        Start-Sleep -Milliseconds 500
+        $service = Get-Service -Name $Name -ErrorAction SilentlyContinue
+    } while ($service -and (Get-Date) -lt $deadline)
 }
 
-Remove-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run' -Name 'CSL VPN Tray' -ErrorAction SilentlyContinue
-Remove-Item -Recurse -Force 'C:\Program Files\CSL VPN' -ErrorAction SilentlyContinue
+Remove-ServiceRegistration 'CSL VPN Agent'
+Remove-ServiceRegistration 'CSL VPN Client'
+$runKey = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run'
+Remove-ItemProperty -Path $runKey -Name 'CSL VPN Tray' -ErrorAction SilentlyContinue
+
+$markerPath = Join-Path $dataDir 'softether-managed-by-cslvpn.txt'
+$markerRoot = if (Test-Path $markerPath) { (Get-Content -Raw $markerPath).Trim() } else { '' }
+if ($markerRoot -and [string]::Equals($markerRoot, $installRoot, [StringComparison]::OrdinalIgnoreCase)) {
+    Remove-ServiceRegistration 'SEVPNCLIENT'
+    Remove-Item -Force $markerPath -ErrorAction SilentlyContinue
+}
 
 if ($Purge) {
-    Remove-Item -Recurse -Force 'C:\ProgramData\CSL VPN' -ErrorAction SilentlyContinue
-    Write-Host "Removed including device identity (the device will re-enroll as new)."
+    Remove-Item -Recurse -Force $dataDir -ErrorAction SilentlyContinue
+    Write-Host 'CSL VPN removed; ProgramData identity and state were purged.'
 } else {
-    Write-Host "Binaries removed; $env:ProgramData\CSL VPN kept (reinstall keeps the VPN address)."
+    Write-Host "CSL VPN removed. Device identity and state were preserved in '$dataDir'."
 }

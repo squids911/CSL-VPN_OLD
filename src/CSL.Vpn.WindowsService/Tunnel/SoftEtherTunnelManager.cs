@@ -48,7 +48,14 @@ public sealed class SoftEtherTunnelManager(
     public string SoftEtherDir =>
         configuration["Tunnel:SoftEtherDir"] ?? @"C:\Program Files\CSL VPN\softether";
 
-    private string VpnCmdPath => Path.Combine(SoftEtherDir, "vpncmd.exe");
+    private string VpnCmdPath
+    {
+        get
+        {
+            var x64Path = Path.Combine(SoftEtherDir, "vpncmd_x64.exe");
+            return File.Exists(x64Path) ? x64Path : Path.Combine(SoftEtherDir, "vpncmd.exe");
+        }
+    }
 
     /// <summary>The display name SoftEther gives the virtual NIC.</summary>
     public string AdapterDisplayName => $"VPN Client Adapter - {NicName}";

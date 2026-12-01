@@ -65,8 +65,15 @@ internal sealed class TrayContext : ApplicationContext
                 && addressElement.ValueKind == JsonValueKind.String
                     ? addressElement.GetString()
                     : null;
+            var tunnel = root.TryGetProperty("tunnel", out var tunnelElement)
+                && tunnelElement.ValueKind == JsonValueKind.String
+                    ? tunnelElement.GetString()
+                    : null;
 
-            return address is null ? $"CSL VPN: {status}" : $"CSL VPN: {status} ({address})";
+            var tunnelText = tunnel is null ? string.Empty : $"; VPN {tunnel}";
+            return address is null
+                ? $"CSL VPN: {status}{tunnelText}"
+                : $"CSL VPN: {status}{tunnelText} ({address})";
         }
         catch (Exception exception) when (exception is IOException or JsonException or UnauthorizedAccessException)
         {

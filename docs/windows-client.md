@@ -63,8 +63,11 @@ sc.exe create "CSL VPN Agent" binPath= "C:\csl-vpn\CSL.Vpn.WindowsService.exe" s
 sc.exe start "CSL VPN Agent"
 ```
 
-The tray app needs no configuration; start it after the agent. A packaged,
-signed installer is a future workstream item.
+The tray app needs no configuration; start it after the agent. The bundled Windows installer is documented in [windows-installer.md](windows-installer.md).
+It installs the Service, Tray, and pinned SoftEther client in one setup package.
+The installer is not code-signed by CSL yet; SmartScreen may show an
+unknown-publisher warning. Real Windows installation and two-client L2
+validation remain required before production rollout.
 
 ## Reinstall behaviour
 

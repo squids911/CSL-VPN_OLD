@@ -33,6 +33,16 @@ public sealed class ClientIdentityStoreTests
             Assert.True(directoryAcl.AreAccessRulesProtected);
             Assert.True(fileAcl.AreAccessRulesProtected);
 
+            var directoryAllowedSids = directoryAcl.GetAccessRules(
+                    includeExplicit: true,
+                    includeInherited: true,
+                    targetType: typeof(SecurityIdentifier))
+                .Cast<FileSystemAccessRule>()
+                .Where(rule => rule.AccessControlType == AccessControlType.Allow)
+                .Select(rule => (SecurityIdentifier)rule.IdentityReference)
+                .ToHashSet();
+            Assert.Contains(new SecurityIdentifier(WellKnownSidType.BuiltinUsersSid, null), directoryAllowedSids);
+
             var allowedSids = fileAcl.GetAccessRules(
                     includeExplicit: true,
                     includeInherited: true,

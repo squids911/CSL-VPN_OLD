@@ -8,23 +8,30 @@ permissions:
   contents: write
 
 jobs:
-  bundle:
+  installer:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
-      - name: Build client bundle
+      - name: Install packaging tools
         shell: pwsh
-        run: ./packaging/Build-Bundle.ps1 -Version "${{ github.ref_name }}"
-      - name: Upload bundle artifact
+        run: choco install innosetup 7zip -y --no-progress
+      - name: Build complete Windows installer
+        shell: pwsh
+        run: ./packaging/Build-Bundle.ps1 -Version "$env:GITHUB_REF_NAME"
+      - name: Upload installer artifact
         uses: actions/upload-artifact@v4
         with:
-          name: CSL-VPN-client-${{ github.ref_name }}
-          path: packaging/out/*.zip
+          name: CSL-VPN-Setup
+          path: |
+            packaging/out/CSL-VPN-Setup-*.exe
+            packaging/out/SHA256SUMS.txt
       - name: Create GitHub release
         uses: softprops/action-gh-release@v2
         with:
-          files: packaging/out/*.zip
+          files: |
+            packaging/out/CSL-VPN-Setup-*.exe
+            packaging/out/SHA256SUMS.txt
           generate_release_notes: true

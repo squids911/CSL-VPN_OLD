@@ -4,9 +4,8 @@ using CSL.Vpn.WindowsService.Tunnel;
 namespace CSL.Vpn.WindowsService;
 
 /// <summary>
-/// Management-plane agent loop: enroll with a one-time code when one is
-/// available, otherwise heartbeat the control plane. No tunnel is
-/// established yet — this is device lifecycle only.
+/// Agent loop: enroll with a one-time code when one is available, otherwise
+/// heartbeat the control plane and keep the optional SoftEther tunnel alive.
 /// </summary>
 public sealed class Worker(
     ILogger<Worker> logger,
@@ -29,7 +28,7 @@ public sealed class Worker(
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        logger.LogInformation("CSL VPN agent started (management plane only; no tunnel is established).");
+        logger.LogInformation("CSL VPN agent started. SoftEther tunnel enabled: {TunnelEnabled}.", tunnel.Enabled);
 
         while (!stoppingToken.IsCancellationRequested)
         {

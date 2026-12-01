@@ -2,9 +2,10 @@ name: CI
 
 on:
   push:
-    branches: [main, develop, 'feature/*']
+    branches: [main, develop, 'feature/*', 'integration/*']
   pull_request:
     branches: [main, develop]
+  workflow_dispatch:
 
 jobs:
   dotnet:
@@ -26,6 +27,32 @@ jobs:
         run: dotnet build src/CSL.Vpn.WindowsService/CSL.Vpn.WindowsService.csproj --configuration Release
       - name: Build Windows tray shell
         run: dotnet build src/CSL.Vpn.WindowsTray/CSL.Vpn.WindowsTray.csproj --configuration Release
+
+  installer:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Install packaging tools
+        shell: pwsh
+        run: choco install innosetup 7zip -y --no-progress
+      - name: Build complete Windows installer
+        shell: pwsh
+        run: ./packaging/Build-Bundle.ps1 -Version 0.0.0-ci
+      - name: Verify installer and checksum
+        shell: pwsh
+        run: |
+          $setup = Get-Item packaging/out/CSL-VPN-Setup-0.0.0-ci.exe
+          if ($setup.Length -lt 50MB) { throw 'Installer is unexpectedly small; SoftEther payload may be missing.' }
+          Get-Content packaging/out/SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CSL-VPN-Windows-Installer-CI
+          path: |
+            packaging/out/CSL-VPN-Setup-0.0.0-ci.exe
+            packaging/out/SHA256SUMS.txt
 
   integration:
     runs-on: ubuntu-latest

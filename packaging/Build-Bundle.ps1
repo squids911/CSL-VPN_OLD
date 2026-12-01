@@ -1,49 +1,90 @@
-<#
-.SYNOPSIS
-  Builds the Windows client bundle: self-contained single-file agent + tray,
-  install/uninstall scripts, zipped as CSL-VPN-client-<version>.zip.
-  Run on Windows (or any host with the .NET 10 SDK). Signing is a separate,
-  deliberate step (see docs/roadmap.md).
-#>
-param([string]$Version = '0.0.0-dev')
+[CmdletBinding()]
+param([string]$Version = '0.1.0-dev')
 
 $ErrorActionPreference = 'Stop'
-$repo = Split-Path $PSScriptRoot
-$out  = Join-Path $PSScriptRoot 'out'
-$bundle = Join-Path $out 'CSL-VPN-client'
+$repo = Split-Path $PSScriptRoot -Parent
+$out = Join-Path $PSScriptRoot 'out'
+$stage = Join-Path $out 'stage'
+$download = Join-Path $out 'download'
+$softEtherFile = 'softether-vpnclient-v4.44-9807-rtm-2025.04.16-windows-x86_x64-intel.exe'
+$softEtherUrl = 'https://jp.softether-download.com/files/softether/v4.44-9807-rtm-2025.04.16-tree/Windows/SoftEther_VPN_Client/' + $softEtherFile
 
 Remove-Item -Recurse -Force $out -ErrorAction SilentlyContinue
-New-Item -ItemType Directory -Force (Join-Path $bundle 'agent') | Out-Null
-New-Item -ItemType Directory -Force (Join-Path $bundle 'tray')  | Out-Null
+New-Item -ItemType Directory -Force $stage, $download | Out-Null
+New-Item -ItemType Directory -Force (Join-Path $stage 'agent'), (Join-Path $stage 'tray'), (Join-Path $stage 'softether') | Out-Null
 
-dotnet publish (Join-Path $repo 'src/CSL.Vpn.WindowsService') -c Release -r win-x64 --self-contained `
-    -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true `
-    -o (Join-Path $bundle 'agent')
-if ($LASTEXITCODE -ne 0) { throw "agent publish failed" }
+$agentArgs = @('publish', (Join-Path $repo 'src/CSL.Vpn.WindowsService/CSL.Vpn.WindowsService.csproj'),
+    '--configuration', 'Release', '--runtime', 'win-x64', '--self-contained', 'true',
+    '-p:PublishSingleFile=true', '-p:IncludeNativeLibrariesForSelfExtract=true',
+    '-p:DebugType=None', '-p:DebugSymbols=false', '--output', (Join-Path $stage 'agent'))
+& dotnet @agentArgs
+if ($LASTEXITCODE -ne 0) { throw 'Windows Service publish failed.' }
 
-dotnet publish (Join-Path $repo 'src/CSL.Vpn.WindowsTray') -c Release -r win-x64 --self-contained `
-    -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true `
-    -o (Join-Path $bundle 'tray')
-if ($LASTEXITCODE -ne 0) { throw "tray publish failed" }
+$trayArgs = @('publish', (Join-Path $repo 'src/CSL.Vpn.WindowsTray/CSL.Vpn.WindowsTray.csproj'),
+    '--configuration', 'Release', '--runtime', 'win-x64', '--self-contained', 'true',
+    '-p:PublishSingleFile=true', '-p:IncludeNativeLibrariesForSelfExtract=true',
+    '-p:DebugType=None', '-p:DebugSymbols=false', '--output', (Join-Path $stage 'tray'))
+& dotnet @trayArgs
+if ($LASTEXITCODE -ne 0) { throw 'Windows Tray publish failed.' }
 
-Copy-Item (Join-Path $PSScriptRoot 'Install-CslVpn.ps1')   $bundle
-Copy-Item (Join-Path $PSScriptRoot 'Uninstall-CslVpn.ps1') $bundle
+$softEtherSetup = Join-Path $download $softEtherFile
+Invoke-WebRequest -Uri $softEtherUrl -OutFile $softEtherSetup
+if ((Get-Item $softEtherSetup).Length -lt 50MB) { throw 'SoftEther download is unexpectedly small.' }
+$signature = Get-AuthenticodeSignature -FilePath $softEtherSetup
+if ($signature.Status -ne [System.Management.Automation.SignatureStatus]::Valid) {
+    throw "SoftEther signature is invalid: $($signature.Status) $($signature.StatusMessage)"
+}
+Write-Host "Verified SoftEther signer: $($signature.SignerCertificate.Subject)"
 
-@'
-CSL VPN client bundle
-=====================
+$sevenZipCommand = Get-Command '7z.exe' -ErrorAction SilentlyContinue
+$sevenZip = if ($sevenZipCommand) { $sevenZipCommand.Source } else { Join-Path $env:ProgramFiles '7-Zip\7z.exe' }
+if (-not (Test-Path $sevenZip)) { throw '7-Zip was not found.' }
+$extract = Join-Path $download 'softether-extracted'
+New-Item -ItemType Directory -Force $extract | Out-Null
+& $sevenZip x -y "-o$extract" $softEtherSetup | Out-Host
+if ($LASTEXITCODE -ne 0) { throw "SoftEther extraction failed: $LASTEXITCODE" }
 
-1. (Data plane) Install SoftEther VPN Client x64 to its default path:
-   https://www.softether-download.com/  ("SoftEther VPN Client")
-2. Run PowerShell as Administrator in this folder:
-     .\Install-CslVpn.ps1 -EnrollmentCode <code-from-operator>
-   The enrollment code comes from the operator console: https://v.csl.by/admin/ui
-3. Tray icon shows status; details live in C:\ProgramData\CSL VPN\state.json
+$vpnClient = Get-ChildItem -Path $extract -Filter 'vpnclient_x64.exe' -File -Recurse | Select-Object -First 1
+if (-not $vpnClient) { throw 'vpnclient_x64.exe is missing from the SoftEther payload.' }
+Copy-Item -Path (Join-Path $vpnClient.Directory.FullName '*') -Destination (Join-Path $stage 'softether') -Recurse -Force
+foreach ($required in 'vpnclient_x64.exe', 'hamcore.se2') {
+    if (-not (Test-Path (Join-Path $stage "softether\$required"))) { throw "Missing SoftEther file: $required" }
+}
+if (-not (Test-Path (Join-Path $stage 'softether\vpncmd.exe')) -and -not (Test-Path (Join-Path $stage 'softether\vpncmd_x64.exe'))) {
+    throw 'vpncmd.exe is missing from the SoftEther payload.'
+}
 
-Uninstall:  .\Uninstall-CslVpn.ps1            (keeps device identity)
-            .\Uninstall-CslVpn.ps1 -Purge     (full wipe)
-'@ | Set-Content (Join-Path $bundle 'README.txt') -Encoding utf8
+Copy-Item (Join-Path $PSScriptRoot 'Install-CslVpn.ps1') $stage
+Copy-Item (Join-Path $PSScriptRoot 'Uninstall-CslVpn.ps1') $stage
+Copy-Item (Join-Path $PSScriptRoot 'THIRD-PARTY-NOTICES.txt') $stage
+Copy-Item (Join-Path $PSScriptRoot 'THIRD-PARTY-LICENSE-SoftEther-Apache-2.0.txt') $stage
+@"
+CSL VPN $Version
 
-$zip = Join-Path $out "CSL-VPN-client-$Version.zip"
-Compress-Archive -Path $bundle -DestinationPath $zip -Force
-Write-Host "Bundle written to $zip"
+Single x64 installer containing the CSL VPN Service, Tray, and SoftEther VPN Client 4.44 Build 9807 RTM.
+Run as Administrator. Enter the one-time enrollment code when prompted.
+If skipped, the service waits for %ProgramData%\CSL VPN\enrollment-code.txt.
+Device identity is preserved by default when uninstalling.
+"@ | Set-Content -Path (Join-Path $stage 'README.txt') -Encoding utf8
+
+$isccCommand = Get-Command 'ISCC.exe' -ErrorAction SilentlyContinue
+$iscc = if ($isccCommand) { $isccCommand.Source } else { Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Inno Setup 6\ISCC.exe' }
+if (-not (Test-Path $iscc)) { throw 'Inno Setup 6 compiler was not found.' }
+
+$numericVersion = ($Version -replace '^[vV]', '') -replace '-.*$', ''
+if ($numericVersion -notmatch '^\d+\.\d+\.\d+(\.\d+)?$') { $numericVersion = '0.1.0.0' }
+if (($numericVersion.Split('.')).Count -eq 3) { $numericVersion += '.0' }
+
+& $iscc "/DAppVersion=$Version" "/DFileVersion=$numericVersion" "/DStageDir=$stage" "/DOutputDir=$out" (Join-Path $PSScriptRoot 'CSL-VPN.iss')
+if ($LASTEXITCODE -ne 0) { throw "Inno Setup compilation failed: $LASTEXITCODE" }
+
+$setupExe = Join-Path $out "CSL-VPN-Setup-$Version.exe"
+if (-not (Test-Path $setupExe)) { throw "Installer output missing: $setupExe" }
+$setupHash = (Get-FileHash $setupExe -Algorithm SHA256).Hash.ToLowerInvariant()
+$softEtherHash = (Get-FileHash $softEtherSetup -Algorithm SHA256).Hash.ToLowerInvariant()
+@"
+$setupHash  $(Split-Path $setupExe -Leaf)
+$softEtherHash  $softEtherFile
+SoftEther signer: $($signature.SignerCertificate.Subject)
+"@ | Set-Content -Path (Join-Path $out 'SHA256SUMS.txt') -Encoding ascii
+Write-Host "Installer ready: $setupExe"
