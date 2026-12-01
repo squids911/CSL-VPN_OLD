@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([string]$Version = '0.1.0-dev')
+param([string]$Version = '1.0.0')
 
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path $PSScriptRoot -Parent
@@ -97,8 +97,8 @@ foreach ($helperName in 'Install-CslVpn.ps1', 'Uninstall-CslVpn.ps1') {
 CSL VPN $Version
 
 Single x64 installer containing the CSL VPN Service, Tray, and SoftEther VPN Client 4.44 Build 9807 RTM.
-Run as Administrator. Enter the one-time enrollment code when prompted.
-If skipped, the service waits for %ProgramData%\CSL VPN\enrollment-code.txt.
+Run as Administrator. At first Windows logon, enter the network password in the CSL VPN tray menu to register this device automatically.
+The service runs before logon and keeps the tunnel active after enrollment.
 Device identity is preserved by default when uninstalling.
 "@ | Set-Content -Path (Join-Path $stage 'README.txt') -Encoding utf8
 
@@ -107,7 +107,23 @@ $iscc = if ($isccCommand) { $isccCommand.Source } else { Join-Path ([Environment
 if (-not (Test-Path $iscc)) { throw 'Inno Setup 6 compiler was not found.' }
 
 $numericVersion = ($Version -replace '^[vV]', '') -replace '-.*$', ''
-if ($numericVersion -notmatch '^\d+\.\d+\.\d+(\.\d+)?$') { $numericVersion = '0.1.0.0' }
+if ($numericVersion -notmatch '^\d+\.\d+\.\d+(\.\d+)?
+if (($numericVersion.Split('.')).Count -eq 3) { $numericVersion += '.0' }
+
+& $iscc "/DAppVersion=$Version" "/DFileVersion=$numericVersion" "/DStageDir=$stage" "/DOutputDir=$out" (Join-Path $PSScriptRoot 'CSL-VPN.iss')
+if ($LASTEXITCODE -ne 0) { throw "Inno Setup compilation failed: $LASTEXITCODE" }
+
+$setupExe = Join-Path $out "CSL-VPN-Setup-$Version.exe"
+if (-not (Test-Path $setupExe)) { throw "Installer output missing: $setupExe" }
+$setupHash = (Get-FileHash $setupExe -Algorithm SHA256).Hash.ToLowerInvariant()
+$softEtherHash = $downloadHash
+@"
+$setupHash  $(Split-Path $setupExe -Leaf)
+$softEtherHash  $softEtherFile
+SoftEther signer: $($signature.SignerCertificate.Subject)
+"@ | Set-Content -Path (Join-Path $out 'SHA256SUMS.txt') -Encoding ascii
+Write-Host "Installer ready: $setupExe"
+) { throw "Invalid release version: $Version" }
 if (($numericVersion.Split('.')).Count -eq 3) { $numericVersion += '.0' }
 
 & $iscc "/DAppVersion=$Version" "/DFileVersion=$numericVersion" "/DStageDir=$stage" "/DOutputDir=$out" (Join-Path $PSScriptRoot 'CSL-VPN.iss')
