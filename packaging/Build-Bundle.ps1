@@ -116,7 +116,7 @@ function Expand-SoftEtherDataFile([string]$Path) {
 function Assert-X64PeExecutable([string]$Path) {
     $bytes = [System.IO.File]::ReadAllBytes($Path)
     if ($bytes.Length -lt 64 -or $bytes[0] -ne 0x4D -or $bytes[1] -ne 0x5A) {
-        throw "SoftEther executable has no valid MZ header: $Path"
+        throw "Executable has no valid MZ header: $Path"
     }
     $peOffset = [BitConverter]::ToInt32($bytes, 0x3C)
     if ($peOffset -lt 64 -or $peOffset + 6 -gt $bytes.Length -or
@@ -128,6 +128,10 @@ function Assert-X64PeExecutable([string]$Path) {
         throw ("SoftEther executable is not AMD64 (PE machine 0x{0:X4}): {1}" -f $machine, $Path)
     }
 }
+
+# Verify our own single-file apphosts are x64 PE executables too.
+Assert-X64PeExecutable (Join-Path $stage 'agent\CSL.Vpn.WindowsService.exe')
+Assert-X64PeExecutable (Join-Path $stage 'tray\CSL.Vpn.WindowsTray.exe')
 
 # Only the two executables consumed by the Windows client are compressed
 # DATAFILE payloads that must be expanded here. Other setup resources (notably
