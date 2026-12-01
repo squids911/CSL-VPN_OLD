@@ -59,7 +59,7 @@ public static class AdminUiEndpoints
         http.Response.Cookies.Append(AdminUiAuth.CookieName, cookieValue, new CookieOptions
         {
             HttpOnly = true,
-            Secure = http.Request.IsHttps,
+            Secure = IsSecureRequest(http, configuration),
             SameSite = SameSiteMode.Strict,
             Expires = DateTimeOffset.UtcNow.Add(AdminUiAuth.SessionLifetime),
             Path = "/admin/ui",
@@ -383,6 +383,31 @@ public static class AdminUiEndpoints
 
     private static string Fmt(DateTimeOffset? value) =>
         value is null ? "—" : value.Value.UtcDateTime.ToString("yyyy-MM-dd HH:mm");
+
+    private static bool IsSecureRequest(HttpContext http, IConfiguration configuration)
+    {
+        if (http.Request.IsHttps)
+        {
+            return true;
+        }
+
+        // TLS may terminate at the trusted Nginx Proxy Manager rather than
+        // Kestrel. Trust X-Forwarded-Proto only when the direct peer is the
+        // explicitly configured proxy; never let an arbitrary client suppress
+        // the Secure cookie flag.
+        var trustedProxyText = configuration["RateLimiting:TrustedProxyIp"];
+        if (!IPAddress.TryParse(trustedProxyText, out var trustedProxy)
+            || http.Connection.RemoteIpAddress is not { } remote
+            || !remote.Equals(trustedProxy))
+        {
+            return false;
+        }
+
+        return string.Equals(
+            http.Request.Headers["X-Forwarded-Proto"].ToString(),
+            "https",
+            StringComparison.OrdinalIgnoreCase);
+    }
 
     private static bool KeysMatch(string provided, string expected) =>
         provided.Length == expected.Length
