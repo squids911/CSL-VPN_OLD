@@ -38,6 +38,9 @@ function Assert-X64PeExecutable([string]$Path) {
     }
 }
 
+# Validate every executable before stopping or replacing an existing installation.
+Assert-X64PeExecutable $agentExe
+Assert-X64PeExecutable $trayExe
 Assert-X64PeExecutable $vpnClientExe
 $vpnCmdExe = Join-Path $softEtherDir 'vpncmd_x64.exe'
 if (-not (Test-Path $vpnCmdExe)) { $vpnCmdExe = Join-Path $softEtherDir 'vpncmd.exe' }
