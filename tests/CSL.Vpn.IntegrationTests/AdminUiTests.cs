@@ -115,7 +115,7 @@ public sealed class AdminUiTests(ApiFixture fixture)
             {
                 Content = new FormUrlEncodedContent(new Dictionary<string, string>
                 {
-                    ["csrf"] = csrfAfterRename,
+                    ["csrf"] = csrf2,
                     ["displayName"] = "Renamed UI device",
                 }),
             }, cookie)))
@@ -140,7 +140,7 @@ public sealed class AdminUiTests(ApiFixture fixture)
         using (var revoke = await client.SendAsync(WithCookie(
             new HttpRequestMessage(HttpMethod.Post, $"/admin/ui/devices/{enroll.DeviceId}/revoke")
             {
-                Content = new FormUrlEncodedContent(new Dictionary<string, string> { ["csrf"] = csrf2 }),
+                Content = new FormUrlEncodedContent(new Dictionary<string, string> { ["csrf"] = csrfAfterRename }),
             }, cookie)))
         {
             Assert.Equal(HttpStatusCode.Redirect, revoke.StatusCode);
