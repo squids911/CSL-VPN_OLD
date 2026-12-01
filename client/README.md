@@ -22,7 +22,9 @@ Target: Windows 10/11 and Windows Server x64, .NET 10 LTS (CI resolves the lates
 
 ## Not implemented yet
 
-The client does not establish a VPN tunnel yet. SoftEther and WireGuard engine adapters, service/tray IPC, connection orchestration, session heartbeat while a data plane is active, and signed installer/updater are still in progress.
+The Windows Service now has an initial SoftEther Client controller: it creates/updates the VPN2 virtual adapter and CSL VPN connection, applies the IPAM MAC, configures per-device password authentication, selects TCP-only or TCP-with-UDP-acceleration, starts the connection, checks the established session state, and assigns the IPAM IPv4 address with no gateway. It obtains a 90-second control-plane lease before connecting and renews it every 30 seconds while connected.
+
+This is an initial implementation, not yet a production-validated engine. It requires the separately installed SoftEther VPN Client 4.44 Build 9807 and has not yet been verified on the target Windows machine. Automatic transport fallback, adapter lifecycle recovery, Service/Tray IPC, WireGuard, signed installer/updater, and full two-client L2 acceptance remain in progress.
 
 ## Management API
 
@@ -34,8 +36,12 @@ Create a one-time enrollment code through the admin API for the device name, the
 
 - `CSLVPN_SERVER_URL=https://v.csl.by/`
 - `CSLVPN_BOOTSTRAP_TOKEN=<64-character one-time enrollment code>`
+- `CSLVPN_VPN_SERVER_HOST=v.csl.by`
+- `CSLVPN_VPN_SERVER_PORT=443` (optional; default 443)
+- `CSLVPN_TRANSPORT=tcp` or `udp` (optional; default `tcp`; `udp` means SoftEther UDP acceleration with TCP control/session traffic)
+- `CSLVPN_VPNCMD_PATH=C:\\Program Files\\SoftEther VPN Client\\vpncmd.exe` (optional override)
 
-The bootstrap token is a single-use, expiring 64-character hex code bound to the device name and is required only for first enrollment. Do not bake it into the MSI or distribute it in a shared client package. The service runs under its Windows service account and protects the persistent identity with DPAPI.
+The bootstrap token is a single-use, expiring 64-character hex code bound to the device name and is required only for first enrollment. Do not bake it into the MSI or distribute it in a shared client package. The SoftEther controller uses short-lived vpncmd batch files under a directory ACL restricted to the service identity and local Administrators; the password is not placed in process arguments or logs. The assigned IPv4 address is configured on VPN2 with a /22 mask and no gateway. The service runs under its Windows service account and protects the persistent identity with DPAPI.
 
 ## Build on Windows
 
