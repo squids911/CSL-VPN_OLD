@@ -1,0 +1,6 @@
+{
+  "CSLVPN_SERVER_URL": "https://v.csl.by/",
+  "CSLVPN_VPN_SERVER_HOST": "v.csl.by",
+  "CSLVPN_VPN_SERVER_PORT": "443",
+  "CSLVPN_TRANSPORT": "tcp"
+}
