@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using System.IO.Pipes;
-using System.Net.Http.Headers;
 using System.Security.AccessControl;
 using System.Security.Cryptography;
 using System.Security.Principal;
@@ -113,7 +112,15 @@ public sealed class ClientUpdateService(
 
     private async Task CheckAndInstallAsync(CancellationToken cancellationToken)
     {
-        if (!await _checkLock.WaitAsync(0, cancellationToken)) return;
+        try
+        {
+            if (!await _checkLock.WaitAsync(0, cancellationToken)) return;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            return;
+        }
+
         try
         {
             WriteStatus("checking", "Checking GitHub Releases...");
@@ -211,7 +218,11 @@ public sealed class ClientUpdateService(
             };
             Process.Start(start);
         }
-        catch (Exception exception) when (exception is HttpRequestException or IOException or JsonException or InvalidOperationException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception exception)
         {
             logger.LogWarning(exception, "Client update check failed.");
             WriteStatus("error", "Update check failed. The current VPN connection was left unchanged.");
