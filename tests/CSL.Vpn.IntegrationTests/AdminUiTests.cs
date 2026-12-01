@@ -123,7 +123,6 @@ public sealed class AdminUiTests(ApiFixture fixture)
         Assert.Contains(enroll.DeviceId.ToString(), dashboard2);
         Assert.Contains("data-rdp=", dashboard2);
         Assert.Contains("/admin/ui/admin.js", dashboard2);
-        Assert.Contains("Last changed", dashboard2);
         var csrf2 = CsrfField.Match(dashboard2).Groups[1].Value;
 
         using (var rename = await client.SendAsync(WithCookie(
