@@ -106,7 +106,15 @@ public sealed class SoftEtherVpnClient(IConfiguration configuration, ILogger<Sof
             timeout.CancelAfter(TimeSpan.FromSeconds(30));
             var stdoutTask = process.StandardOutput.ReadToEndAsync(timeout.Token);
             var stderrTask = process.StandardError.ReadToEndAsync(timeout.Token);
-            await process.WaitForExitAsync(timeout.Token);
+            try
+            {
+                await process.WaitForExitAsync(timeout.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                try { process.Kill(entireProcessTree: true); } catch { }
+                throw;
+            }
             var stdout = await stdoutTask;
             var stderr = await stderrTask;
             if (process.ExitCode != 0)
