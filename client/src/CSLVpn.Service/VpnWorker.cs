@@ -4,85 +4,106 @@ using Microsoft.Extensions.Logging;
 
 namespace CSLVpn.Service;
 
-public sealed class VpnWorker(ILogger<VpnWorker> logger, IConfiguration configuration) : BackgroundService
+public sealed class VpnWorker(
+    ILogger<VpnWorker> logger,
+    IConfiguration configuration,
+    SoftEtherVpnClient softEther) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         logger.LogInformation("CSL VPN service started");
-
-        await InitializeManagementPlaneAsync(stoppingToken);
-
-        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(30));
-        try
+        while (!stoppingToken.IsCancellationRequested)
         {
-            while (await timer.WaitForNextTickAsync(stoppingToken))
+            try
             {
-                // The data-plane engines are deliberately not started until their
-                // adapters and server-side provisioning have passed integration tests.
-                logger.LogDebug("CSL VPN supervisor is waiting for data-plane integration");
+                await RunConnectionCycleAsync(stoppingToken);
+            }
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            {
+                break;
+            }
+            catch (Exception ex)
+            {
+                logger.LogError(ex, "CSL VPN connection cycle failed; retrying in 60 seconds");
+                try { await Task.Delay(TimeSpan.FromSeconds(60), stoppingToken); }
+                catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { break; }
             }
         }
-        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
-        {
-            // Normal Windows service shutdown.
-        }
-
         logger.LogInformation("CSL VPN service stopped");
     }
 
-    private async Task InitializeManagementPlaneAsync(CancellationToken stoppingToken)
+    private async Task RunConnectionCycleAsync(CancellationToken stoppingToken)
     {
-        var endpointValue = configuration["CSLVPN_SERVER_URL"];
-        if (!Uri.TryCreate(endpointValue, UriKind.Absolute, out var endpoint) ||
-            endpoint.Scheme != Uri.UriSchemeHttps)
+        var managementUrl = configuration["CSLVPN_SERVER_URL"];
+        var vpnHost = configuration["CSLVPN_VPN_SERVER_HOST"];
+        if (!Uri.TryCreate(managementUrl, UriKind.Absolute, out var endpoint) ||
+            endpoint.Scheme != Uri.UriSchemeHttps ||
+            string.IsNullOrWhiteSpace(vpnHost))
         {
-            logger.LogWarning("CSLVPN_SERVER_URL is not configured with an HTTPS URL; enrollment is deferred");
+            logger.LogWarning("Set CSLVPN_SERVER_URL (HTTPS) and CSLVPN_VPN_SERVER_HOST; VPN connection is deferred");
+            await Task.Delay(TimeSpan.FromSeconds(30), stoppingToken);
             return;
         }
+
+        var portText = configuration["CSLVPN_VPN_SERVER_PORT"];
+        var port = int.TryParse(portText, out var parsedPort) ? parsedPort : 443;
+        var transport = (configuration["CSLVPN_TRANSPORT"] ?? "tcp").Trim().ToLowerInvariant() switch
+        {
+            "tcp" => TransportMode.Tcp,
+            "udp" => TransportMode.Udp,
+            _ => throw new InvalidOperationException("CSLVPN_TRANSPORT must be tcp or udp; automatic fallback is not yet enabled.")
+        };
 
         using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
         var api = new ManagementApiClient(http, endpoint);
         var identityStore = new DeviceIdentityStore();
         var enrollment = new ManagementEnrollment(api, identityStore, logger);
+        var identity = await enrollment.EnsureEnrolledAsync(configuration["CSLVPN_BOOTSTRAP_TOKEN"], stoppingToken);
 
-        while (!stoppingToken.IsCancellationRequested)
+        var profile = await api.GetDeviceProfileAsync(identity.DeviceCredential, stoppingToken);
+        ValidateDeviceProfile(identity, profile);
+        if (!string.Equals(profile.ProvisioningStatus, "ready", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException($"CSL VPN provisioning is not ready: {profile.ProvisioningStatus}");
+
+        var credentials = await api.GetSoftEtherCredentialsAsync(identity.DeviceCredential, stoppingToken);
+        ValidateSoftEtherCredentials(identity, credentials);
+
+        var lease = await api.StartSessionAsync(identity.DeviceCredential, VpnProtocol.SoftEther, transport, stoppingToken);
+        var connected = false;
+        try
         {
+            await softEther.ConnectAsync(
+                vpnHost,
+                port,
+                profile.VpnIPv4,
+                profile.VpnMac,
+                credentials.Username,
+                credentials.Password,
+                transport == TransportMode.Tcp ? "tcp" : "udp",
+                stoppingToken);
+            connected = true;
+
+            logger.LogInformation(
+                "CSL VPN data plane is connected for device {DeviceId}; address {VpnIPv4}; transport profile {Transport}",
+                profile.DeviceId,
+                profile.VpnIPv4,
+                transport);
+
+            using var heartbeat = new PeriodicTimer(TimeSpan.FromSeconds(30));
+            while (await heartbeat.WaitForNextTickAsync(stoppingToken))
+                await api.SendHeartbeatAsync(identity.DeviceCredential, lease.SessionToken, stoppingToken);
+        }
+        finally
+        {
+            if (connected)
+                await softEther.DisconnectAsync(CancellationToken.None);
             try
             {
-                var identity = await enrollment.EnsureEnrolledAsync(
-                    configuration["CSLVPN_BOOTSTRAP_TOKEN"],
-                    stoppingToken);
-                var profile = await api.GetDeviceProfileAsync(
-                    identity.DeviceCredential,
-                    stoppingToken);
-
-                ValidateDeviceProfile(identity, profile);
-
-                if (!string.Equals(profile.ProvisioningStatus, "ready", StringComparison.OrdinalIgnoreCase))
-                    throw new InvalidOperationException($"CSL VPN server provisioning is not ready: {profile.ProvisioningStatus}");
-
-                var vpnCredentials = await api.GetSoftEtherCredentialsAsync(
-                    identity.DeviceCredential,
-                    stoppingToken);
-                ValidateSoftEtherCredentials(identity, vpnCredentials);
-
-                // Credentials are intentionally kept inside the service process.
-                // The next integration milestone passes them directly to the
-                // SoftEther engine adapter; they must never be logged or sent to Tray.
-                logger.LogInformation(
-                    "CSL VPN management profile and per-device SoftEther credentials validated for {DeviceId}; assigned VPN IP {VpnIPv4}",
-                    profile.DeviceId,
-                    profile.VpnIPv4);
-                return;
-            }
-            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
-            {
-                return;
+                await api.DisconnectSessionAsync(identity.DeviceCredential, lease.SessionToken, CancellationToken.None);
             }
             catch (Exception ex)
             {
-                logger.LogError(ex, "CSL VPN management initialization failed; retrying in 60 seconds");
-                await Task.Delay(TimeSpan.FromSeconds(60), stoppingToken);
+                logger.LogWarning(ex, "Could not release CSL VPN session lease; it will expire automatically");
             }
         }
     }
@@ -91,14 +112,11 @@ public sealed class VpnWorker(ILogger<VpnWorker> logger, IConfiguration configur
     {
         if (!string.Equals(profile.Status, "active", StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("The CSL VPN device is not active on the management server.");
-
         if (!string.Equals(profile.DeviceId, identity.ServerDeviceId, StringComparison.Ordinal) ||
             !string.Equals(profile.VpnIPv4, identity.VpnIPv4, StringComparison.Ordinal))
             throw new InvalidDataException("The management server device profile does not match the enrolled device identity.");
-
         if (!string.Equals(profile.VpnPrefix, "10.255.0.0/22", StringComparison.Ordinal))
             throw new InvalidDataException($"Unexpected CSL VPN address pool: {profile.VpnPrefix}");
-
         if (string.IsNullOrWhiteSpace(profile.VpnMac))
             throw new InvalidDataException("The management server did not assign a VPN adapter MAC address.");
     }
@@ -107,10 +125,8 @@ public sealed class VpnWorker(ILogger<VpnWorker> logger, IConfiguration configur
     {
         if (!string.Equals(credentials.DeviceId, identity.ServerDeviceId, StringComparison.Ordinal))
             throw new InvalidDataException("The SoftEther credentials belong to a different device.");
-
         if (!string.Equals(credentials.AuthType, "password", StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException($"Unsupported SoftEther authentication type: {credentials.AuthType}");
-
         if (!System.Text.RegularExpressions.Regex.IsMatch(credentials.Username, @"^dev-[0-9a-f]{20}$") ||
             !System.Text.RegularExpressions.Regex.IsMatch(credentials.Password, @"^[0-9a-f]{48}$"))
             throw new InvalidDataException("The management server returned malformed SoftEther credentials.");
