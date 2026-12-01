@@ -6,6 +6,7 @@ DEPLOY_ROOT="/opt/csl-vpn"
 SOURCE_ROOT="/opt/csl-vpn-integration-c2979c5"
 RELEASE_ROOT="/opt/csl-vpn-releases"
 STATE_ROOT="/var/lib/csl-vpn-updater"
+API_STATE_ROOT="$STATE_ROOT/api"
 BACKUP_ROOT="/var/backups/csl-vpn"
 ENV_FILE="$DEPLOY_ROOT/deploy/.env"
 COMPOSE_FILE="$SOURCE_ROOT/deploy/compose.yaml"
@@ -15,13 +16,13 @@ DB_CONTAINER="deploy-db-1"
 API_CONTAINER="deploy-api-1"
 LOCK_FILE="/run/lock/csl-vpn-server-update.lock"
 
-mkdir -p "$STATE_ROOT" "$RELEASE_ROOT" "$BACKUP_ROOT" /run/lock
+mkdir -p "$STATE_ROOT" "$API_STATE_ROOT" "$RELEASE_ROOT" "$BACKUP_ROOT" /run/lock
 exec 9>"$LOCK_FILE"
 flock -n 9 || exit 0
 
 write_status() {
   local status="$1" message="$2"
-  STATUS="$status" MESSAGE="$message" python3 - "$STATE_ROOT/status.json" <<'PY'
+  STATUS="$status" MESSAGE="$message" python3 - "$API_STATE_ROOT/status.json" <<'PY'
 import json, os, sys, datetime
 path=sys.argv[1]
 payload={"status":os.environ["STATUS"],"message":os.environ["MESSAGE"],
@@ -34,9 +35,9 @@ PY
 }
 
 REQUEST_REASON="weekly"
-if [[ -f "$STATE_ROOT/request" ]]; then
+if [[ -f "$API_STATE_ROOT/request" ]]; then
   REQUEST_REASON="manual"
-  rm -f "$STATE_ROOT/request"
+  rm -f "$API_STATE_ROOT/request"
 fi
 
 for required in "$ENV_FILE" "$COMPOSE_FILE"; do
