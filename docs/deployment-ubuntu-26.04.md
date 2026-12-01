@@ -95,6 +95,33 @@ on the tap is dropped outright. systemd: `csl-vpn-antispoof.service`
 safe. Verified: enrolling a device puts its address into the set, revoking
 removes it.
 
+## SoftEther L2 anti-spoofing policy
+
+The Linux ipset rules above enforce currently reserved IPv4 source addresses at
+the TAP boundary. They do not inspect frames switched internally between VPN
+sessions inside the SoftEther Virtual Hub. Add the following per-session
+security policy to the wildcard RADIUS user used by this deployment.
+
+In an authenticated `vpncmd` session, select `Hub CSL`, then execute:
+
+```text
+UserPolicySet * /NAME:CheckMac /VALUE:yes
+UserPolicySet * /NAME:CheckIP /VALUE:yes
+UserPolicySet * /NAME:MaxMac /VALUE:1
+UserPolicySet * /NAME:MaxIP /VALUE:1
+UserPolicySet * /NAME:NoBridge /VALUE:yes
+UserPolicySet * /NAME:NoRouting /VALUE:yes
+UserPolicySet * /NAME:DHCPNoServer /VALUE:yes
+```
+
+This enables SoftEther's duplicate MAC/IP detection and limits each session to
+one learned MAC and IPv4 address. It also prevents clients from acting as
+bridges, routers, or DHCP servers. These are SoftEther Virtual Hub policies,
+not Linux firewall rules. Confirm that the wildcard account is the account
+whose policy is applied to RADIUS sessions, inspect the active policy, and
+test ARP spoofing between two real VPN clients before treating L2 protection
+as verified.
+
 ## SoftEther data-plane wiring (applied 2026-11-18)
 
 The hub "CSL" authenticates VPN logins against the control plane via RADIUS
