@@ -35,6 +35,14 @@ public sealed class SoftEtherTunnelManagerTests
     }
 
     [Fact]
+    public void Account_detail_disables_softether_route_table_adjustments()
+    {
+        Assert.Equal(
+            "AccountDetailSet CSLVPN /NOTRACK:yes",
+            SoftEtherTunnelManager.BuildAccountDetailArguments("CSLVPN"));
+    }
+
+    [Fact]
     public void Password_arguments_request_radius_auth_without_embedding_the_secret()
     {
         var args = SoftEtherTunnelManager.BuildPasswordArguments("CSLVPN");
