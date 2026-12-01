@@ -91,7 +91,7 @@ internal sealed class TrayContext : ApplicationContext
                 "enrollment_failed" => message ?? "registration failed",
                 "device_revoked" => "device revoked — contact administrator",
                 "heartbeat_failed" => "control plane unavailable",
-                "credential_rejected" => "credential rejected",
+                "credential_rejected" => message ?? "credential rejected",
                 "connected" => "connected",
                 "enrolled" => "registered",
                 _ => status.Replace('_', ' '),

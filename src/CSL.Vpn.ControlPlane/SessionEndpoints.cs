@@ -24,7 +24,13 @@ public static class SessionEndpoints
         var device = await DeviceAuth.ResolveAsync(dataSource, request, cancellationToken);
         if (device is null)
         {
-            return Unauthorized();
+            var revocationReason = await DeviceAuth.GetRevocationReasonAsync(dataSource, request, cancellationToken);
+            return revocationReason switch
+            {
+                "inactive" => Results.Json(new ErrorResponse("device_expired"), statusCode: StatusCodes.Status401Unauthorized),
+                "admin" => Results.Json(new ErrorResponse("device_revoked"), statusCode: StatusCodes.Status401Unauthorized),
+                _ => Unauthorized(),
+            };
         }
 
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);

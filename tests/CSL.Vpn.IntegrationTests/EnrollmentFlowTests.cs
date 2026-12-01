@@ -51,6 +51,8 @@ public sealed class EnrollmentFlowTests(ApiFixture fixture)
         using var afterRevoke = await client.SendAsync(
             BearerRequest(HttpMethod.Post, "/session/heartbeat", enroll.Credential));
         Assert.Equal(HttpStatusCode.Unauthorized, afterRevoke.StatusCode);
+        var revokeError = await afterRevoke.Content.ReadFromJsonAsync<ErrorResponse>(JsonOptions);
+        Assert.Equal("device_revoked", revokeError?.Error);
 
         using var revokedEnroll = await client.PostAsJsonAsync(
             "/enroll", new EnrollRequest(NetworkPassword, "integration-test", deviceId), JsonOptions);
@@ -129,6 +131,78 @@ public sealed class EnrollmentFlowTests(ApiFixture fixture)
         var newDevice = await PostAsync<EnrollResponse>(
             client, "/enroll", new EnrollRequest(secondPassword, "new-password-device", Guid.NewGuid()));
         Assert.NotEqual(existing.Address, newDevice.Address);
+    }
+
+    [Fact]
+    public async Task Expired_device_can_reenroll_after_its_old_address_is_reassigned()
+    {
+        using var client = fixture.CreateClient();
+        await EnsureNetworkPasswordAsync();
+        var deviceId = Guid.NewGuid();
+
+        var initial = await PostAsync<EnrollResponse>(
+            client, "/enroll", new EnrollRequest(NetworkPassword, "expired-device", deviceId));
+
+        await using var dataSource = NpgsqlDataSource.Create(ApiFixture.ConnectionString);
+        await using (var expire = dataSource.CreateCommand("""
+            UPDATE devices SET last_seen_at = now() - interval '15 days' WHERE id = @id
+            """))
+        {
+            expire.Parameters.AddWithValue("id", deviceId);
+            await expire.ExecuteNonQueryAsync();
+        }
+
+        var revoked = await DeviceMaintenance.RevokeExpiredDevicesAsync(
+            dataSource, TimeSpan.FromDays(14), CancellationToken.None);
+        Assert.Equal(1, revoked);
+
+        var replacement = await PostAsync<EnrollResponse>(
+            client, "/enroll", new EnrollRequest(NetworkPassword, "replacement-device", Guid.NewGuid()));
+        Assert.Equal(initial.Address, replacement.Address);
+
+        using var expiredHeartbeat = await client.SendAsync(
+            BearerRequest(HttpMethod.Post, "/session/heartbeat", initial.Credential));
+        Assert.Equal(HttpStatusCode.Unauthorized, expiredHeartbeat.StatusCode);
+        var expiredError = await expiredHeartbeat.Content.ReadFromJsonAsync<ErrorResponse>(JsonOptions);
+        Assert.Equal("device_expired", expiredError?.Error);
+
+        var renewed = await PostAsync<EnrollResponse>(
+            client, "/enroll", new EnrollRequest(NetworkPassword, "expired-device", deviceId));
+        Assert.NotEqual(initial.Address, renewed.Address);
+
+        var heartbeat = await PostWithBearerAsync<HeartbeatResponse>(
+            client, "/session/heartbeat", renewed.Credential);
+        Assert.Equal(renewed.Address, heartbeat.Address);
+    }
+
+    [Fact]
+    public async Task Administrator_can_make_an_expired_device_permanently_revoked()
+    {
+        using var client = fixture.CreateClient();
+        await EnsureNetworkPasswordAsync();
+        var deviceId = Guid.NewGuid();
+        await PostAsync<EnrollResponse>(
+            client, "/enroll", new EnrollRequest(NetworkPassword, "expired-then-blocked", deviceId));
+
+        await using var dataSource = NpgsqlDataSource.Create(ApiFixture.ConnectionString);
+        await using (var expire = dataSource.CreateCommand("""
+            UPDATE devices SET last_seen_at = now() - interval '15 days' WHERE id = @id
+            """))
+        {
+            expire.Parameters.AddWithValue("id", deviceId);
+            await expire.ExecuteNonQueryAsync();
+        }
+        await DeviceMaintenance.RevokeExpiredDevicesAsync(dataSource, TimeSpan.FromDays(14), CancellationToken.None);
+
+        using var block = await client.SendAsync(
+            AdminRequest(HttpMethod.Post, $"/admin/devices/{deviceId}/revoke"));
+        Assert.True(block.IsSuccessStatusCode);
+
+        using var enroll = await client.PostAsJsonAsync(
+            "/enroll", new EnrollRequest(NetworkPassword, "expired-then-blocked", deviceId), JsonOptions);
+        Assert.Equal(HttpStatusCode.Forbidden, enroll.StatusCode);
+        var error = await enroll.Content.ReadFromJsonAsync<ErrorResponse>(JsonOptions);
+        Assert.Equal("device_revoked", error?.Error);
     }
 
     [Fact]

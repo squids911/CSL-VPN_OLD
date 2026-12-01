@@ -99,16 +99,31 @@ public sealed class Worker(
 
         if (heartbeat.Unauthorized)
         {
-            logger.LogWarning(
-                "The control plane rejected the device credential; marking device {DeviceId} as revoked.",
-                identity.DeviceId);
-            identityStore.MarkRevoked(identity.DeviceId);
             await DisconnectTunnelBestEffortAsync(cancellationToken);
             state.SetTunnel(tunnel.Enabled ? "down" : null);
-            state.Update(
-                "device_revoked",
-                message: "This device has been revoked. Contact the administrator.",
-                clearAddress: true);
+
+            if (heartbeat.Error == "device_revoked")
+            {
+                logger.LogWarning("The administrator revoked device {DeviceId}.", identity.DeviceId);
+                identityStore.MarkRevoked(identity.DeviceId);
+                state.Update(
+                    "device_revoked",
+                    message: "This device has been revoked. Contact the administrator.",
+                    clearAddress: true);
+            }
+            else
+            {
+                logger.LogWarning(
+                    "Device {DeviceId} credential was rejected ({Reason}); requesting network password for re-enrollment.",
+                    identity.DeviceId,
+                    heartbeat.Error);
+                identityStore.Delete();
+                var message = heartbeat.Error == "device_expired"
+                    ? "This device was inactive for more than 14 days. Enter the network password to obtain a new IP address."
+                    : "The device credential is no longer valid. Enter the network password to re-enroll.";
+                state.Update("credential_rejected", message: message, clearAddress: true);
+            }
+
             PersistState();
             return false;
         }
