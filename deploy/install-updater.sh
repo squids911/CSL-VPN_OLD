@@ -3,7 +3,8 @@ set -Eeuo pipefail
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 DEPLOY_ROOT="/opt/csl-vpn"
 STATE_ROOT="/var/lib/csl-vpn-updater"
-install -d -o 1654 -g 1654 -m 0770 "$STATE_ROOT"
+install -d -o root -g root -m 0755 "$STATE_ROOT"
+install -d -o 1654 -g 1654 -m 0770 "$STATE_ROOT/api"
 if [[ ! -f "$STATE_ROOT/current-tag" ]]; then
   baseline_tag="$(curl -fsSL --retry 2 -H 'Accept: application/vnd.github+json' -H 'User-Agent: CSL-VPN-Updater-Installer' "https://api.github.com/repos/squids911/CSL-VPN/releases/latest" 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin).get("tag_name",""))' 2>/dev/null || true)"
   if [[ "$baseline_tag" =~ ^v?[0-9][A-Za-z0-9._-]{0,63}$ ]]; then
@@ -13,7 +14,7 @@ if [[ ! -f "$STATE_ROOT/current-tag" ]]; then
   fi
   chmod 0644 "$STATE_ROOT/current-tag"
 fi
-if [[ ! -f "$STATE_ROOT/status.json" ]]; then
+if [[ ! -f "$STATE_ROOT/api/status.json" ]]; then
   printf '{"status":"ready","message":"Weekly GitHub update checks are enabled; use the admin button to check now."}\n' >"$STATE_ROOT/status.json"
   chmod 0644 "$STATE_ROOT/status.json"
 fi
