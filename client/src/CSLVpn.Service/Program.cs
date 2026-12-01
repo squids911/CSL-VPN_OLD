@@ -5,6 +5,7 @@ builder.Services.AddWindowsService(options =>
 {
     options.ServiceName = "CSL VPN Client";
 });
+builder.Services.AddSingleton<SoftEtherVpnClient>();
 builder.Services.AddHostedService<VpnWorker>();
 
 await builder.Build().RunAsync();
