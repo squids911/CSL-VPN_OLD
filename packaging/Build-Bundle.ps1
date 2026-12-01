@@ -126,8 +126,16 @@ function Assert-X64PeExecutable([string]$Path) {
     }
 }
 
-Get-ChildItem -Path $softEtherStage -File -Recurse | ForEach-Object {
-    Expand-SoftEtherDataFile $_.FullName
+# Only the two executables consumed by the Windows client are compressed
+# DATAFILE payloads that must be expanded here. Other setup resources (notably
+# INSTALL_SRC.DAT and RAW_HAMCORE.SE2) use different formats and must be kept
+# byte-for-byte intact.
+foreach ($executableName in 'vpnclient_x64.exe', 'vpncmd_x64.exe') {
+    $executablePath = Join-Path $softEtherStage $executableName
+    if (-not (Test-Path $executablePath)) {
+        throw "The SoftEther DATAFILE payload is missing $executableName."
+    }
+    Expand-SoftEtherDataFile $executablePath
 }
 
 $rawHamcore = Join-Path $softEtherStage 'RAW_HAMCORE.SE2'
