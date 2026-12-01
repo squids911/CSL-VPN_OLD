@@ -45,7 +45,7 @@ public sealed class AdminUiTests(ApiFixture fixture)
         {
             Assert.Equal(HttpStatusCode.Redirect, login.StatusCode);
             var setCookie = login.Headers.GetValues("Set-Cookie").Single();
-            Assert.DoesNotContain("secure", setCookie, StringComparison.OrdinalIgnoreCase);
+            Assert.False(setCookie.Contains("secure", StringComparison.OrdinalIgnoreCase));
             cookie = setCookie.Split(';')[0];
             Assert.StartsWith("csl_admin_ui=", cookie);
         }
@@ -188,7 +188,7 @@ public sealed class AdminUiTests(ApiFixture fixture)
 
         Assert.Equal(HttpStatusCode.Redirect, login.StatusCode);
         var setCookie = login.Headers.GetValues("Set-Cookie").Single();
-        Assert.Contains("secure", setCookie, StringComparison.OrdinalIgnoreCase);
+        Assert.True(setCookie.Contains("secure", StringComparison.OrdinalIgnoreCase));
     }
 
     [Fact]
