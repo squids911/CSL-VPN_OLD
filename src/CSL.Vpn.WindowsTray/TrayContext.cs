@@ -23,7 +23,15 @@ internal sealed class TrayContext : ApplicationContext
     {
         _statusItem = new ToolStripMenuItem("CSL VPN: unknown") { Enabled = false };
 
-        var menu = new ContextMenuStrip();
+        var menu = new ContextMenuStrip
+        {
+            Renderer = new ToolStripProfessionalRenderer(new DarkColorTable()),
+            BackColor = Color.FromArgb(17, 22, 31),
+            ForeColor = Color.FromArgb(235, 241, 250),
+            ShowImageMargin = false,
+            Padding = new Padding(5),
+        };
+        _statusItem.ForeColor = Color.FromArgb(151, 174, 202);
         menu.Items.Add(_statusItem);
         _passwordItem = new ToolStripMenuItem("Enter network password...", null, (_, _) => PromptForNetworkPassword());
         menu.Items.Add(_passwordItem);
@@ -113,6 +121,8 @@ internal sealed class TrayContext : ApplicationContext
         using var dialog = new Form
         {
             Text = "CSL VPN — network password",
+            BackColor = Color.FromArgb(13, 17, 24),
+            ForeColor = Color.FromArgb(235, 241, 250),
             FormBorderStyle = FormBorderStyle.FixedDialog,
             StartPosition = FormStartPosition.CenterScreen,
             MinimizeBox = false,
@@ -124,6 +134,8 @@ internal sealed class TrayContext : ApplicationContext
         var label = new Label
         {
             Text = "Enter the network password provided by your CSL VPN administrator:",
+            ForeColor = Color.FromArgb(205, 216, 231),
+            BackColor = Color.FromArgb(13, 17, 24),
             AutoSize = false,
             Location = new Point(12, 12),
             Size = new Size(366, 36),
@@ -134,10 +146,16 @@ internal sealed class TrayContext : ApplicationContext
             Size = new Size(366, 24),
             UseSystemPasswordChar = true,
             MaxLength = 256,
+            BackColor = Color.FromArgb(25, 32, 44),
+            ForeColor = Color.FromArgb(245, 248, 255),
+            BorderStyle = BorderStyle.FixedSingle,
         };
         var ok = new Button
         {
             Text = "Connect",
+            BackColor = Color.FromArgb(45, 93, 150),
+            ForeColor = Color.White,
+            FlatStyle = FlatStyle.Flat,
             DialogResult = DialogResult.OK,
             Location = new Point(222, 96),
             Size = new Size(75, 28),
@@ -145,6 +163,9 @@ internal sealed class TrayContext : ApplicationContext
         var cancel = new Button
         {
             Text = "Cancel",
+            BackColor = Color.FromArgb(35, 43, 56),
+            ForeColor = Color.FromArgb(225, 233, 244),
+            FlatStyle = FlatStyle.Flat,
             DialogResult = DialogResult.Cancel,
             Location = new Point(303, 96),
             Size = new Size(75, 28),
@@ -156,10 +177,10 @@ internal sealed class TrayContext : ApplicationContext
         if (dialog.ShowDialog() != DialogResult.OK)
             return;
 
-        if (password.Text.Length < 12 || password.Text.Any(char.IsControl))
+        if (password.Text.Length < 8 || password.Text.Any(char.IsControl))
         {
             MessageBox.Show(
-                "The network password must contain at least 12 characters.",
+                "The network password must contain at least 8 printable characters.",
                 "CSL VPN", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return;
         }
@@ -182,6 +203,34 @@ internal sealed class TrayContext : ApplicationContext
                 "The CSL VPN service is not ready to receive the password. Please try again in a few seconds.",
                 "CSL VPN", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
+    }
+
+
+    private sealed class DarkColorTable : ProfessionalColorTable
+    {
+        private static readonly Color Background = Color.FromArgb(17, 22, 31);
+        private static readonly Color Surface = Color.FromArgb(25, 32, 44);
+        private static readonly Color Highlight = Color.FromArgb(39, 61, 88);
+        private static readonly Color Border = Color.FromArgb(48, 62, 82);
+
+        public override Color ToolStripDropDownBackground => Background;
+        public override Color ImageMarginGradientBegin => Background;
+        public override Color ImageMarginGradientMiddle => Background;
+        public override Color ImageMarginGradientEnd => Background;
+        public override Color MenuBorder => Border;
+        public override Color MenuItemBorder => Border;
+        public override Color MenuItemSelected => Highlight;
+        public override Color MenuItemSelectedGradientBegin => Highlight;
+        public override Color MenuItemSelectedGradientEnd => Highlight;
+        public override Color MenuItemPressedGradientBegin => Surface;
+        public override Color MenuItemPressedGradientMiddle => Surface;
+        public override Color MenuItemPressedGradientEnd => Surface;
+        public override Color SeparatorDark => Border;
+        public override Color SeparatorLight => Background;
+        public override Color ToolStripBorder => Border;
+        public override Color ToolStripGradientBegin => Background;
+        public override Color ToolStripGradientMiddle => Background;
+        public override Color ToolStripGradientEnd => Background;
     }
 
     protected override void ExitThreadCore()
