@@ -20,6 +20,7 @@ from ordinary pushes and pull requests are not installed automatically.
 ## Server
 
 The host updater is installed with `sudo bash deploy/install-updater.sh`.
+After installation, the admin dashboard reports that weekly checks are enabled.
 It installs:
 - a weekly systemd timer (Sunday at 04:00 UTC);
 - a systemd path unit that responds to an authenticated manual request from
