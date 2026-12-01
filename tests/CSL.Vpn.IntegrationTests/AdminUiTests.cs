@@ -125,7 +125,7 @@ public sealed class AdminUiTests(ApiFixture fixture)
         {
             AllowAutoRedirect = false,
         });
-        const string partitionKey = "198.51.100.32";
+        var partitionKey = $"198.51.100.{Random.Shared.Next(1, 255)}";
 
         var tooMany = 0;
         for (var attempt = 0; attempt < 11; attempt++)
