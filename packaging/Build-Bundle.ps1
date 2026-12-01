@@ -55,31 +55,26 @@ New-Item -ItemType Directory -Force $extract | Out-Null
 if ($LASTEXITCODE -ne 0) { throw "SoftEther extraction failed: $LASTEXITCODE" }
 
 $softEtherStage = Join-Path $stage 'softether'
-Copy-Item -Path (Join-Path $extract '*') -Destination $softEtherStage -Recurse -Force
-
-$vpnClient = Get-ChildItem -Path $softEtherStage -Filter 'vpnclient_x64.exe' -File -Recurse | Select-Object -First 1
-if (-not $vpnClient) { throw 'vpnclient_x64.exe is missing from the SoftEther payload.' }
-$softEtherRoot = $vpnClient.Directory.FullName
-
-# SoftEther's setup container may place hamcore and vpncmd in a sibling folder.
-# Copy the runtime files beside vpnclient_x64.exe so the service and vpncmd can
-# resolve hamcore.se2 regardless of the archive's original directory layout.
-$hamcore = Get-ChildItem -Path $softEtherStage -Filter 'hamcore.se2' -File -Recurse | Select-Object -First 1
-if (-not $hamcore) {
-    $listing = (Get-ChildItem -Path $softEtherStage -File -Recurse | Select-Object -First 30 -ExpandProperty FullName) -join [Environment]::NewLine
-    throw "hamcore.se2 is missing from the SoftEther payload. Extracted files:$([Environment]::NewLine)$listing"
-}
-if ($hamcore.Directory.FullName -ne $softEtherRoot) {
-    Copy-Item -Path $hamcore.FullName -Destination (Join-Path $softEtherRoot 'hamcore.se2') -Force
+$resourceData = Get-ChildItem -Path $extract -Directory -Recurse |
+    Where-Object { $_.Name -ieq 'DATAFILE' } | Select-Object -First 1
+if (-not $resourceData) {
+    throw 'The SoftEther setup resources do not contain a DATAFILE directory.'
 }
 
-$vpnCmd = Get-ChildItem -Path $softEtherStage -Filter 'vpncmd_x64.exe' -File -Recurse | Select-Object -First 1
-if (-not $vpnCmd) {
-    $vpnCmd = Get-ChildItem -Path $softEtherStage -Filter 'vpncmd.exe' -File -Recurse | Select-Object -First 1
+# The official vpnsetup.exe stores the actual program files as PE resources.
+# 7-Zip exposes those files under .rsrc\0\DATAFILE; do not package the PE
+# resource tree itself.
+Copy-Item -Path (Join-Path $resourceData.FullName '*') -Destination $softEtherStage -Recurse -Force
+
+$rawHamcore = Join-Path $softEtherStage 'RAW_HAMCORE.SE2'
+if (Test-Path $rawHamcore) {
+    Move-Item -Path $rawHamcore -Destination (Join-Path $softEtherStage 'hamcore.se2') -Force
 }
-if (-not $vpnCmd) { throw 'vpncmd.exe is missing from the SoftEther payload.' }
-if ($vpnCmd.Directory.FullName -ne $softEtherRoot) {
-    Copy-Item -Path $vpnCmd.FullName -Destination (Join-Path $softEtherRoot $vpnCmd.Name) -Force
+
+foreach ($required in 'vpnclient_x64.exe', 'hamcore.se2', 'vpncmd_x64.exe') {
+    if (-not (Test-Path (Join-Path $softEtherStage $required))) {
+        throw "The extracted SoftEther DATAFILE payload is missing $required."
+    }
 }
 
 Copy-Item (Join-Path $PSScriptRoot 'Install-CslVpn.ps1') $stage
