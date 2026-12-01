@@ -1,4 +1,3 @@
-using System.Net;
 using System.Threading.RateLimiting;
 using CSL.Vpn.ControlPlane;
 using CSL.Vpn.ControlPlane.AdminUi;
@@ -52,7 +51,7 @@ builder.Services.AddRateLimiter(options =>
             QueueLimit = 0,
         }));
     options.AddPolicy("session", httpContext => RateLimitPartition.GetFixedWindowLimiter(
-        ClientPartitionKey(httpContext, trustedProxyIp),
+        ClientIpPartitionKey.Get(httpContext, trustedProxyIp),
         _ => new FixedWindowRateLimiterOptions
         {
             PermitLimit = 120,
@@ -60,7 +59,7 @@ builder.Services.AddRateLimiter(options =>
             QueueLimit = 0,
         }));
     options.AddPolicy("adminui", httpContext => RateLimitPartition.GetFixedWindowLimiter(
-        ClientPartitionKey(httpContext, trustedProxyIp),
+        ClientIpPartitionKey.Get(httpContext, trustedProxyIp),
         _ => new FixedWindowRateLimiterOptions
         {
             PermitLimit = 10,
