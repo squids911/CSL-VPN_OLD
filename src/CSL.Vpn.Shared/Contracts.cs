@@ -1,7 +1,7 @@
 namespace CslVpn.Shared.Contracts;
 
 /// <summary>Shared control-plane DTOs used by both the API and the Windows client.</summary>
-public sealed record EnrollRequest(string? Code, string? DisplayName, Guid? DeviceId);
+public sealed record EnrollRequest(string? NetworkPassword, string? DisplayName, Guid DeviceId);
 
 public sealed record EnrollResponse(Guid DeviceId, string DisplayName, string Address, string Credential);
 

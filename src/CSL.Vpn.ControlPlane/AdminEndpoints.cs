@@ -5,8 +5,6 @@ namespace CSL.Vpn.ControlPlane;
 
 /// <summary>
 /// Operator endpoints under /admin, guarded by the X-Admin-Key header.
-/// Enrollment codes are returned in the clear exactly once; only their
-/// hashes are stored.
 /// </summary>
 public static class AdminEndpoints
 {
@@ -14,34 +12,8 @@ public static class AdminEndpoints
     {
         var admin = app.MapGroup("/admin").AddEndpointFilter<AdminKeyFilter>();
 
-        admin.MapPost("/enrollment-codes", CreateEnrollmentCodeAsync);
         admin.MapGet("/devices", ListDevicesAsync);
         admin.MapPost("/devices/{deviceId:guid}/revoke", RevokeDeviceAsync);
-    }
-
-    private static async Task<IResult> CreateEnrollmentCodeAsync(
-        int? expiresInMinutes,
-        NpgsqlDataSource dataSource,
-        CancellationToken cancellationToken)
-    {
-        var minutes = expiresInMinutes ?? 60;
-        if (minutes is < 1 or > 10080)
-        {
-            return Results.Json(
-                new { error = "invalid_expiry" },
-                statusCode: StatusCodes.Status400BadRequest);
-        }
-
-        var code = TokenService.NewToken(16);
-        var expiresAt = DateTimeOffset.UtcNow.AddMinutes(minutes);
-
-        await using var command = dataSource.CreateCommand(
-            "INSERT INTO enrollment_codes (code_hash, expires_at) VALUES (@hash, @expires)");
-        command.Parameters.AddWithValue("hash", TokenService.Hash(code));
-        command.Parameters.AddWithValue("expires", expiresAt);
-        await command.ExecuteNonQueryAsync(cancellationToken);
-
-        return Results.Ok(new { code, expiresAt });
     }
 
     private static async Task<IResult> ListDevicesAsync(

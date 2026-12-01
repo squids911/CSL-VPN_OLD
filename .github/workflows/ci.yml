@@ -2,7 +2,7 @@ name: CI
 
 concurrency:
   group: ci-${{ github.event.pull_request.head.ref || github.ref_name }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 on:
   push:
@@ -44,18 +44,18 @@ jobs:
         run: choco install innosetup 7zip -y --no-progress
       - name: Build complete Windows installer
         shell: pwsh
-        run: ./packaging/Build-Bundle.ps1 -Version 0.0.0-ci
+        run: ./packaging/Build-Bundle.ps1 -Version 1.0.0-ci
       - name: Verify installer and checksum
         shell: pwsh
         run: |
-          $setup = Get-Item packaging/out/CSL-VPN-Setup-0.0.0-ci.exe
+          $setup = Get-Item packaging/out/CSL-VPN-Setup-1.0.0-ci.exe
           if ($setup.Length -lt 50MB) { throw 'Installer is unexpectedly small; SoftEther payload may be missing.' }
           Get-Content packaging/out/SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:
           name: CSL-VPN-Windows-Installer-CI
           path: |
-            packaging/out/CSL-VPN-Setup-0.0.0-ci.exe
+            packaging/out/CSL-VPN-Setup-1.0.0-ci.exe
             packaging/out/SHA256SUMS.txt
 
   integration:

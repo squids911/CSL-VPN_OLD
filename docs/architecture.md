@@ -2,9 +2,9 @@
 
 ## Control plane
 
-The control plane is an ASP.NET Core API with PostgreSQL. The current API exposes liveness and database-readiness checks only. The schema draft records devices, address reservations, enrollment-code hashes, device-credential hashes, and single-session leases; application endpoints and transaction logic are still to be implemented.
+The control plane is an ASP.NET Core API with PostgreSQL. Devices enroll automatically by presenting the shared network password configured in the admin UI. The server stores only a PBKDF2-SHA256 verifier for that password, assigns a unique address transactionally, and issues a random per-device bearer credential stored as a SHA-256 hash. There is no administrator approval queue. Existing devices use their individual credentials; rotating the shared password does not invalidate them.
 
-Future credentials must be generated with a cryptographically secure random generator, stored only as hashes, transmitted only over authenticated TLS, and revocable. Enrollment should be one-time and operator-authorized. Device IP allocation must use a database transaction/locking strategy to avoid duplicate leases under concurrent enrollments.
+Future credentials must be generated with a cryptographically secure random generator, stored only as hashes, transmitted only over authenticated TLS, and revocable. First-time enrollment is password-authorized; subsequent client starts use the persisted per-device credential. Device IP allocation must use a database transaction/locking strategy to avoid duplicate leases under concurrent enrollments.
 
 ## Network placement
 

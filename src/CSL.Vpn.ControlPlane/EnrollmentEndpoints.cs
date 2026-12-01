@@ -5,10 +5,9 @@ using Npgsql;
 namespace CSL.Vpn.ControlPlane;
 
 /// <summary>
-/// POST /enroll — one-time enrollment code in, device credential and VPN
-/// address out. Everything happens in one database transaction: the code is
-/// locked, validated and consumed; the address allocation uses
-/// FOR UPDATE SKIP LOCKED so concurrent enrollments never share a lease.
+/// POST /enroll — automatic password-authorized device enrollment.
+/// The shared network password is checked against a PBKDF2 verifier; device
+/// credentials are generated per device and stored only as hashes.
 /// </summary>
 public static class EnrollmentEndpoints
 {
@@ -22,130 +21,91 @@ public static class EnrollmentEndpoints
         NpgsqlDataSource dataSource,
         CancellationToken cancellationToken)
     {
-        if (string.IsNullOrWhiteSpace(request.Code) || request.Code.Length > 128)
-        {
-            return Error("invalid_code");
-        }
+        if (string.IsNullOrEmpty(request.NetworkPassword) || request.NetworkPassword.Length > 256)
+            return Error("invalid_network_password", StatusCodes.Status403Forbidden);
 
         var displayName = (request.DisplayName ?? string.Empty).Trim();
         if (displayName.Length is 0 or > 100)
-        {
             return Error("invalid_display_name");
-        }
 
         if (request.DeviceId == Guid.Empty)
-        {
             return Error("invalid_device_id");
+
+        // Fetch only the verifier. Never log or persist the submitted password.
+        byte[] salt;
+        byte[] passwordHash;
+        await using (var settings = dataSource.CreateCommand(
+            "SELECT password_salt, password_hash FROM network_settings WHERE id = 1"))
+        await using (var reader = await settings.ExecuteReaderAsync(cancellationToken))
+        {
+            if (!await reader.ReadAsync(cancellationToken))
+                return Error("network_not_configured", StatusCodes.Status503ServiceUnavailable);
+            salt = reader.GetFieldValue<byte[]>(0);
+            passwordHash = reader.GetFieldValue<byte[]>(1);
         }
 
-        var codeHash = TokenService.Hash(request.Code);
+        if (!NetworkPasswordService.Verify(request.NetworkPassword, salt, passwordHash))
+            return Error("invalid_network_password", StatusCodes.Status403Forbidden);
 
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
 
-        // 1. Lock and validate the enrollment code.
-        Guid codeId;
-        DateTimeOffset codeExpiresAt;
-        bool codeConsumed;
-        await using (var command = new NpgsqlCommand("""
-            SELECT id, expires_at, consumed_by
-            FROM enrollment_codes
-            WHERE code_hash = @hash
-            FOR UPDATE
-            """, connection, transaction))
+        try
         {
-            command.Parameters.AddWithValue("hash", codeHash);
-            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-            if (!await reader.ReadAsync(cancellationToken))
+            // Create a new device or re-enroll the same preserved identity.
+            var deviceId = request.DeviceId;
+            await using (var lookup = new NpgsqlCommand(
+                "SELECT revoked_at FROM devices WHERE id = @id FOR UPDATE", connection, transaction))
             {
-                return Error("invalid_code");
-            }
-
-            codeId = reader.GetGuid(0);
-            codeExpiresAt = reader.GetFieldValue<DateTimeOffset>(1);
-            codeConsumed = !await reader.IsDBNullAsync(2, cancellationToken);
-        }
-
-        if (codeConsumed)
-        {
-            return Error("code_consumed");
-        }
-
-        if (codeExpiresAt <= DateTimeOffset.UtcNow)
-        {
-            return Error("code_expired");
-        }
-
-        // 2. Create the device, or re-validate a preserved identity (reinstall).
-        Guid deviceId;
-        if (request.DeviceId is Guid requestedId)
-        {
-            await using var lookup = new NpgsqlCommand(
-                "SELECT revoked_at FROM devices WHERE id = @id FOR UPDATE", connection, transaction);
-            lookup.Parameters.AddWithValue("id", requestedId);
-            var revokedAt = await lookup.ExecuteScalarAsync(cancellationToken);
-
-            switch (revokedAt)
-            {
-                case null:
-                    // First enrollment with a client-preserved identity.
-                    await InsertDeviceAsync(connection, transaction, requestedId, displayName, cancellationToken);
-                    break;
-                case DBNull:
-                    // Known active device re-enrolling with its preserved identity.
-                    break;
-                default:
+                lookup.Parameters.AddWithValue("id", deviceId);
+                var revokedAt = await lookup.ExecuteScalarAsync(cancellationToken);
+                if (revokedAt is null)
+                {
+                    await InsertDeviceAsync(connection, transaction, deviceId, displayName, cancellationToken);
+                }
+                else if (revokedAt is DBNull)
+                {
+                    await using var rename = new NpgsqlCommand(
+                        "UPDATE devices SET display_name = @name WHERE id = @id", connection, transaction);
+                    rename.Parameters.AddWithValue("name", displayName);
+                    rename.Parameters.AddWithValue("id", deviceId);
+                    await rename.ExecuteNonQueryAsync(cancellationToken);
+                }
+                else
+                {
                     return Error("device_revoked", StatusCodes.Status403Forbidden);
+                }
             }
 
-            deviceId = requestedId;
+            var address = await GetReservedAddressAsync(connection, transaction, deviceId, cancellationToken)
+                ?? await AllocateAddressAsync(connection, transaction, deviceId, cancellationToken);
+            if (address is null)
+                return Error("pool_exhausted", StatusCodes.Status503ServiceUnavailable);
+
+            // Re-enrollment rotates the credential and closes any old session.
+            await ExecuteForDeviceAsync(connection, transaction,
+                "UPDATE device_credentials SET revoked_at = now() WHERE device_id = @id AND revoked_at IS NULL",
+                deviceId, cancellationToken);
+            await ExecuteForDeviceAsync(connection, transaction,
+                "UPDATE sessions SET ended_at = now() WHERE device_id = @id AND ended_at IS NULL",
+                deviceId, cancellationToken);
+
+            var credential = TokenService.NewToken();
+            await using (var command = new NpgsqlCommand(
+                "INSERT INTO device_credentials (device_id, secret_hash) VALUES (@id, @hash)", connection, transaction))
+            {
+                command.Parameters.AddWithValue("id", deviceId);
+                command.Parameters.AddWithValue("hash", TokenService.Hash(credential));
+                await command.ExecuteNonQueryAsync(cancellationToken);
+            }
+
+            await transaction.CommitAsync(cancellationToken);
+            return Results.Ok(new EnrollResponse(deviceId, displayName, address, credential));
         }
-        else
+        catch (PostgresException exception) when (exception.SqlState == PostgresErrorCodes.UniqueViolation)
         {
-            deviceId = Guid.NewGuid();
-            await InsertDeviceAsync(connection, transaction, deviceId, displayName, cancellationToken);
+            return Error("display_name_in_use", StatusCodes.Status409Conflict);
         }
-
-        // 3. Keep the existing reservation or allocate an address atomically.
-        var address = await GetReservedAddressAsync(connection, transaction, deviceId, cancellationToken)
-            ?? await AllocateAddressAsync(connection, transaction, deviceId, cancellationToken);
-
-        if (address is null)
-        {
-            return Error("pool_exhausted", StatusCodes.Status503ServiceUnavailable);
-        }
-
-        // 4. Re-enrollment invalidates previous credentials and sessions.
-        await ExecuteForDeviceAsync(connection, transaction,
-            "UPDATE device_credentials SET revoked_at = now() WHERE device_id = @id AND revoked_at IS NULL",
-            deviceId, cancellationToken);
-        await ExecuteForDeviceAsync(connection, transaction,
-            "UPDATE sessions SET ended_at = now() WHERE device_id = @id AND ended_at IS NULL",
-            deviceId, cancellationToken);
-
-        // 5. Issue a fresh credential: hash at rest, raw value returned once.
-        var credential = TokenService.NewToken();
-        await using (var command = new NpgsqlCommand(
-            "INSERT INTO device_credentials (device_id, secret_hash) VALUES (@id, @hash)", connection, transaction))
-        {
-            command.Parameters.AddWithValue("id", deviceId);
-            command.Parameters.AddWithValue("hash", TokenService.Hash(credential));
-            await command.ExecuteNonQueryAsync(cancellationToken);
-        }
-
-        // 6. Consume the code so it can never be reused.
-        await using (var command = new NpgsqlCommand(
-            "UPDATE enrollment_codes SET consumed_by = @device, consumed_at = now() WHERE id = @code",
-            connection, transaction))
-        {
-            command.Parameters.AddWithValue("device", deviceId);
-            command.Parameters.AddWithValue("code", codeId);
-            await command.ExecuteNonQueryAsync(cancellationToken);
-        }
-
-        await transaction.CommitAsync(cancellationToken);
-
-        return Results.Ok(new EnrollResponse(deviceId, displayName, address, credential));
     }
 
     private static async Task InsertDeviceAsync(

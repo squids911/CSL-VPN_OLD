@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using CslVpn.Shared.Contracts;
 using CSL.Vpn.ControlPlane;
+using CSL.Vpn.ControlPlane.Security;
 using Npgsql;
 using Microsoft.AspNetCore.Http;
 using Xunit;
@@ -35,15 +36,23 @@ public sealed class AddressPoolTests(ApiFixture fixture)
     {
         using var client = fixture.CreateClient();
 
-        using var codeRequest = new HttpRequestMessage(HttpMethod.Post, "/admin/enrollment-codes");
-        codeRequest.Headers.Add("X-Admin-Key", ApiFixture.AdminKey);
-        using var codeResponse = await client.SendAsync(codeRequest);
-        codeResponse.EnsureSuccessStatusCode();
-        using var codeDocument = JsonDocument.Parse(await codeResponse.Content.ReadAsStringAsync());
-        var code = codeDocument.RootElement.GetProperty("code").GetString()!;
+        const string networkPassword = "Pool-test-network-password-2026!";
+        var (salt, hash) = NetworkPasswordService.CreateVerifier(networkPassword);
+        await using (var settings = new NpgsqlDataSourceBuilder(ApiFixture.ConnectionString).Build())
+        await using (var save = settings.CreateCommand("""
+            INSERT INTO network_settings (id, password_salt, password_hash)
+            VALUES (1, @salt, @hash)
+            ON CONFLICT (id) DO UPDATE SET password_salt = EXCLUDED.password_salt,
+                                           password_hash = EXCLUDED.password_hash
+            """))
+        {
+            save.Parameters.AddWithValue("salt", salt);
+            save.Parameters.AddWithValue("hash", hash);
+            await save.ExecuteNonQueryAsync();
+        }
 
         using var enrollResponse = await client.PostAsJsonAsync(
-            "/enroll", new EnrollRequest(code, "pool-test", null));
+            "/enroll", new EnrollRequest(networkPassword, "pool-test", Guid.NewGuid()));
         enrollResponse.EnsureSuccessStatusCode();
         var enroll = await enrollResponse.Content.ReadFromJsonAsync<EnrollResponse>(
             new JsonSerializerOptions(JsonSerializerDefaults.Web));
@@ -74,7 +83,7 @@ public sealed class RateLimitingTests(ApiFixture fixture)
         for (var attempt = 0; attempt < 31; attempt++)
         {
             using var request = new HttpRequestMessage(HttpMethod.Post, "/enroll");
-            request.Content = JsonContent.Create(new EnrollRequest("wrong-code", "rl", null));
+            request.Content = JsonContent.Create(new EnrollRequest("wrong-network-password", "rl", Guid.NewGuid()));
             using var response = await client.SendAsync(request);
 
             lastStatus = response.StatusCode;

@@ -1,6 +1,6 @@
 #requires -RunAsAdministrator
 [CmdletBinding()]
-param([string]$EnrollmentCodeFile)
+param()
 
 $ErrorActionPreference = 'Stop'
 $installRoot = $PSScriptRoot
@@ -98,22 +98,6 @@ $directoryAcl.SetAccessRule((New-Object System.Security.AccessControl.FileSystem
 $directoryAcl.SetAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule(
     $usersSid, 'ReadAndExecute', 'ContainerInherit,ObjectInherit', 'None', 'Allow')))
 Set-Acl -Path $dataDir -AclObject $directoryAcl
-
-if ($EnrollmentCodeFile -and (Test-Path $EnrollmentCodeFile)) {
-    $code = (Get-Content -Raw -Path $EnrollmentCodeFile).Trim()
-    if ($code.Length -gt 128) { throw 'Enrollment code is too long.' }
-    if ($code.Length -gt 0) {
-        $codePath = Join-Path $dataDir 'enrollment-code.txt'
-        Set-Content -Path $codePath -Value $code -NoNewline -Encoding ascii
-        $codeAcl = Get-Acl $codePath
-        $codeAcl.SetAccessRuleProtection($true, $false)
-        foreach ($rule in @($codeAcl.Access)) { $codeAcl.RemoveAccessRuleAll($rule) | Out-Null }
-        $codeAcl.SetAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule($systemSid, 'FullControl', 'Allow')))
-        $codeAcl.SetAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule($adminSid, 'FullControl', 'Allow')))
-        Set-Acl -Path $codePath -AclObject $codeAcl
-    }
-    Remove-Item -Force $EnrollmentCodeFile -ErrorAction SilentlyContinue
-}
 
 $configPath = Join-Path $installRoot 'agent\appsettings.json'
 if (-not (Test-Path $configPath)) { throw 'Published appsettings.json is missing from the Service payload.' }

@@ -1,76 +1,56 @@
 # Control Plane API reference
 
-Base URL: `https://v.csl.by` (via NPM). Raw tokens and codes are shown exactly
-once; the database stores only SHA-256 hashes. All errors are JSON:
-`{"error": "<code>"}`.
+Base URL: `https://v.csl.by` (via NPM). All errors are JSON: `{"error":"<code>"}`.
 
 ## Public / device endpoints
 
 ### `POST /enroll`
-Enrolls a device with a one-time enrollment code. Transactional: consumes the
-code, creates (or re-validates) the device, assigns an address, issues a
-credential.
+
+Automatically registers a new device using the shared network password configured in the admin UI. The server verifies the submitted password against a PBKDF2-SHA256 salt/hash; it never stores or logs the raw password. Registration is transactional: it creates the device, reserves a unique address from `10.255.0.0/22` (excluding `10.255.0.1`), and returns a random per-device bearer credential whose SHA-256 hash is stored at rest.
 
 Request:
 ```json
-{ "code": "<one-time code>", "displayName": "laptop-01", "deviceId": "optional-preserved-guid" }
+{ "networkPassword": "<shared network password>", "displayName": "laptop-01", "deviceId": "persistent-guid" }
 ```
 
 Response `200`:
 ```json
-{ "deviceId": "…", "displayName": "…", "address": "10.255.0.2", "credential": "<bearer token, shown once>" }
+{ "deviceId": "…", "displayName": "…", "address": "10.255.0.2", "credential": "<per-device bearer token>" }
 ```
 
-Errors: `invalid_code`, `code_consumed`, `code_expired`, `device_revoked` (403),
-`invalid_display_name`, `invalid_device_id`, `pool_exhausted` (503),
-`rate_limited` (429, per-source-IP limit: 30 enrollments/minute,
-120 session requests/minute; partitioned by the first `X-Forwarded-For` hop).
+Errors: `invalid_network_password` (403), `network_not_configured` (503), `device_revoked` (403), `display_name_in_use` (409), `invalid_display_name`, `invalid_device_id`, `pool_exhausted` (503), `rate_limited` (429).
 
-If `deviceId` matches an existing active device, enrollment is a re-issue:
-the device keeps its address, previous credentials and sessions are revoked,
-and a fresh credential is returned. This is how a reinstall keeps its VPN
-address when the device identity was preserved.
+The Windows client persists its device GUID and credential under ProgramData. On subsequent starts it authenticates with the per-device credential and does not re-enroll. Reinstall preserves these files by default. Rotating the shared network password affects new registrations only; existing device credentials continue to work.
 
 ### `POST /session/heartbeat`
-Bearer-authenticated. Refreshes (or starts) the device's single active session
-and updates `last_seen_at`. Response: `sessionId`, `startedAt`,
-`lastHeartbeat`, `address`, `status`.
+
+Bearer-authenticated. Refreshes (or starts) the device's single active session and updates `last_seen_at`. Response: `sessionId`, `startedAt`, `lastHeartbeat`, `address`, `status`.
 
 ### `POST /session/disconnect`
+
 Bearer-authenticated. Ends the active session. Response: `{"status":"disconnected"}`.
 
 ### `GET /device/status`
-Bearer-authenticated. Returns `deviceId`, `displayName`, `enrolledAt`,
-`lastSeenAt`, `address`, `sessionActive`.
+
+Bearer-authenticated. Returns `deviceId`, `displayName`, `enrolledAt`, `lastSeenAt`, `address`, `sessionActive`.
 
 ### `GET /health/live`, `GET /health/ready`
+
 Liveness and liveness+PostgreSQL readiness checks.
 
-## Admin endpoints (header `X-Admin-Key: <ADMIN_API_KEY>`)
+## Admin endpoints
 
-### `POST /admin/enrollment-codes?expiresInMinutes=60`
-Creates a one-time enrollment code. `expiresInMinutes` is optional
-(default 60, max 10080). Response contains the raw `code` once.
+Header authentication: `X-Admin-Key: <ADMIN_API_KEY>`.
 
-### `GET /admin/devices`
-Lists up to 500 devices with address, session state, enrollment/last-seen/
-revocation timestamps.
-
-### `POST /admin/devices/{deviceId}/revoke`
-Revokes a device: kills credentials and sessions and returns its address to
-the pool. Idempotent (`already_revoked` on repeat).
+- `GET /admin/devices` — lists devices, addresses, session state and timestamps.
+- `POST /admin/devices/{deviceId}/revoke` — revokes a device, invalidates credentials and sessions, and returns its address to the pool.
 
 ## Operator UI (`/admin/ui`)
 
-Server-rendered, no JavaScript: sign in with the admin key (stateless
-HMAC-signed cookie, 12 h, HttpOnly/Secure/SameSite=Strict), create enrollment
-codes (raw code shown once on the resulting page), list devices and codes,
-revoke devices. Every form carries a session-bound CSRF token; login is
-rate-limited (10/min per source IP); responses send a strict CSP
-(`default-src 'none'`), `X-Frame-Options: DENY`, `no-store`. Restrict
-`/admin/` to trusted networks at NPM (see the deployment runbook).
+Sign in with the admin key. The dashboard lists all registered devices, heartbeat-based online/offline status, VPN addresses, and connection history. Administrators can rename a device, copy its IP, download an RDP file, inspect connection logs, revoke a device, and set/rotate the shared network password. The password is write-only and stored as a PBKDF2-SHA256 verifier. Every state-changing form is CSRF-protected; login is rate-limited; cookies are HttpOnly, Secure and SameSite=Strict.
+
+There is no pending approval queue: a new device is automatically registered after presenting the current shared network password.
 
 ## Background cleanup
 
-`CleanupService` sweeps hourly: devices with no activity for 14 days are
-revoked and their addresses return to the pool.
+`CleanupService` sweeps hourly: devices with no activity for 14 days are revoked and their addresses return to the pool.
