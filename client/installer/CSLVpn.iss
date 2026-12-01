@@ -38,7 +38,7 @@ Name: "autostarttray"; Description: "Запускать значок CSL VPN п�
 Source: "payload\service\*"; DestDir: "{app}\service"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "payload\tray\*"; DestDir: "{app}\tray"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "payload\softether\{#SoftEtherSetup}"; DestDir: "{tmp}"; Flags: deleteafterinstall
-Source: "clientsettings.json"; DestDir: "{commonappdata}\CSL VPN"; Flags: onlyifdoesntexist
+Source: "clientsettings.json"; DestDir: "{commonappdata}\CSL VPN"; Flags: onlyifdoesntexist uninsneveruninstall
 
 [Registry]
 Root: HKLM; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "CSL VPN Tray"; ValueData: """{app}\tray\{#TrayExe}"""; Tasks: autostarttray; Flags: uninsdeletevalue
