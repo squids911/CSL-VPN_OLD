@@ -47,7 +47,10 @@ for required in "$ENV_FILE" "$COMPOSE_FILE"; do
 done
 
 write_status "checking" "Checking the latest stable GitHub Release ($REQUEST_REASON)..."
-release_json="$(curl -fsSL --retry 3 --retry-delay 2 -H 'Accept: application/vnd.github+json' -H 'User-Agent: CSL-VPN-Server-Updater' "https://api.github.com/repos/$REPOSITORY/releases/latest")"
+if ! release_json="$(curl -fsSL --retry 3 --retry-delay 2 -H 'Accept: application/vnd.github+json' -H 'User-Agent: CSL-VPN-Server-Updater' "https://api.github.com/repos/$REPOSITORY/releases/latest")"; then
+  write_status "error" "Could not retrieve the latest GitHub Release; no server changes were made."
+  exit 1
+fi
 tag="$(python3 -c 'import json,sys; print(json.load(sys.stdin).get("tag_name",""))' <<<"$release_json")"
 if [[ ! "$tag" =~ ^v?[0-9][A-Za-z0-9._-]{0,63}$ ]]; then
   write_status "error" "GitHub did not return a valid stable release tag."
@@ -110,7 +113,6 @@ if ! dc build api || ! dc up -d --no-deps --force-recreate --no-build api; then
 services:
   api:
     image: "$old_image"
-    build: null
 YAML
     dc up -d --no-deps --no-build api || true
   fi
@@ -134,8 +136,7 @@ if [[ "$ready" -ne 1 ]]; then
 services:
   api:
     image: "$old_image"
-    build: null
-YAML
+  YAML
     dc up -d --no-deps --no-build api || true
   fi
   write_status "error" "Health check failed. Database backup restored and previous API image restarted."
