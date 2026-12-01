@@ -1,8 +1,8 @@
 #ifndef AppVersion
-  #define AppVersion "0.1.0-dev"
+  #define AppVersion "1.0.0"
 #endif
 #ifndef FileVersion
-  #define FileVersion "0.1.0.0"
+  #define FileVersion "1.0.0.0"
 #endif
 #ifndef StageDir
   #define StageDir "out\stage"
@@ -61,9 +61,6 @@ Name: "{autoprograms}\CSL VPN\Uninstall CSL VPN"; Filename: "{uninstallexe}"
 Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File ""{app}\Uninstall-CslVpn.ps1"""; Flags: runhidden waituntilterminated; RunOnceId: "CSL-VPN-Uninstall"
 
 [Code]
-var
-  EnrollmentPage: TInputQueryWizardPage;
-
 function InitializeSetup(): Boolean;
 begin
   Result := IsWin64;
@@ -107,17 +104,9 @@ begin
   end;
 end;
 
-procedure InitializeWizard;
-begin
-  EnrollmentPage := CreateInputQueryPage(wpReady,
-    'Device enrollment', 'Enter the one-time enrollment code',
-    'The code is provided by the CSL VPN administrator. You may leave it blank and enroll this device later.');
-  EnrollmentPage.Add('One-time enrollment code:', False);
-end;
-
 procedure CurStepChanged(CurStep: TSetupStep);
 var
-  CodeFile, PowerShellExe, Parameters: String;
+  PowerShellExe, Parameters: String;
   ResultCode: Integer;
 begin
   if CurStep = ssPostInstall then
@@ -129,9 +118,6 @@ begin
     PowerShellExe := ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe');
     Parameters := '-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' +
       ExpandConstant('{app}\Install-CslVpn.ps1') + '"';
-    if FileExists(CodeFile) then
-      Parameters := Parameters + ' -EnrollmentCodeFile "' + CodeFile + '"';
-
     if not Exec(PowerShellExe, Parameters, ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, ResultCode) then
       RaiseException('Could not launch the CSL VPN installation helper.');
     if ResultCode <> 0 then
