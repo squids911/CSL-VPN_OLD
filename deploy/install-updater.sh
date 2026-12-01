@@ -24,25 +24,29 @@ install -o root -g root -m 0644 "$REPO_ROOT/deploy/csl-vpn-server-update.path" /
 systemctl daemon-reload
 systemctl enable --now csl-vpn-server-update.timer csl-vpn-server-update.path
 
-# Recreate only the API with the new bind mount and update settings. Reuse the
-# already deployed PR-12 build-context override; PostgreSQL is not restarted.
-OVERRIDE="/tmp/csl-vpn-pr12-compose.yaml"
-if [[ -f "$OVERRIDE" ]]; then
-  docker compose --env-file "$DEPLOY_ROOT/deploy/.env" \
-    -f "$REPO_ROOT/deploy/compose.yaml" -f "$OVERRIDE" config -q
-  docker compose --env-file "$DEPLOY_ROOT/deploy/.env" \
-    -f "$REPO_ROOT/deploy/compose.yaml" -f "$OVERRIDE" up -d --no-deps --force-recreate --build api
-  ready=0
-  for _ in $(seq 1 30); do
-    if curl -fsS http://10.254.100.252:8088/health/ready >/dev/null; then ready=1; break; fi
-    sleep 2
-  done
-  if [[ "$ready" -ne 1 ]]; then
-    echo "API did not become ready after enabling the updater mount." >&2
-    exit 1
-  fi
-else
-  echo "WARNING: $OVERRIDE not found; restart only the API with the new compose file to mount $STATE_ROOT."
+# Recreate only the API with the new bind mount and update settings.
+# Build directly from this checkout; PostgreSQL is not restarted.
+OVERRIDE="$STATE_ROOT/install-compose.override.yaml"
+cat >"$OVERRIDE" <<YAML
+services:
+  api:
+    image: deploy-api:pr13-updates
+    build:
+      context: "$REPO_ROOT"
+      dockerfile: src/CSL.Vpn.ControlPlane/Dockerfile
+YAML
+docker compose --env-file "$DEPLOY_ROOT/deploy/.env" \
+  -f "$REPO_ROOT/deploy/compose.yaml" -f "$OVERRIDE" config -q
+docker compose --env-file "$DEPLOY_ROOT/deploy/.env" \
+  -f "$REPO_ROOT/deploy/compose.yaml" -f "$OVERRIDE" up -d --no-deps --force-recreate --build api
+ready=0
+for _ in $(seq 1 30); do
+  if curl -fsS http://10.254.100.252:8088/health/ready >/dev/null; then ready=1; break; fi
+  sleep 2
+done
+if [[ "$ready" -ne 1 ]]; then
+  echo "API did not become ready after enabling the updater mount." >&2
+  exit 1
 fi
 
 echo "CSL VPN updater installed. Weekly schedule: Sunday 04:00 UTC."
