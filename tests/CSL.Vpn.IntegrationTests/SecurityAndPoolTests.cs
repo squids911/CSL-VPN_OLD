@@ -66,6 +66,7 @@ public sealed class RateLimitingTests(ApiFixture fixture)
     public async Task Enroll_is_rate_limited_per_client_ip()
     {
         using var client = fixture.CreateClient();
+        var partitionKey = $"198.51.100.{Random.Shared.Next(1, 255)}";
         HttpStatusCode lastStatus = default;
         var tooManyRequests = 0;
         string? rejectionBody = null;
@@ -73,7 +74,7 @@ public sealed class RateLimitingTests(ApiFixture fixture)
         for (var attempt = 0; attempt < 31; attempt++)
         {
             using var request = new HttpRequestMessage(HttpMethod.Post, "/enroll");
-            request.Headers.Add("X-Forwarded-For", "198.51.100.31");
+            request.Headers.Add("X-Forwarded-For", partitionKey);
             request.Content = JsonContent.Create(new EnrollRequest("wrong-code", "rl", null));
             using var response = await client.SendAsync(request);
 
@@ -95,11 +96,12 @@ public sealed class RateLimitingTests(ApiFixture fixture)
     public async Task Heartbeat_is_rate_limited_per_client_ip()
     {
         using var client = fixture.CreateClient();
+        var partitionKey = $"198.51.100.{Random.Shared.Next(1, 255)}";
         var tooManyRequests = 0;
         for (var attempt = 0; attempt < 121; attempt++)
         {
             using var request = new HttpRequestMessage(HttpMethod.Post, "/session/heartbeat");
-            request.Headers.Add("X-Forwarded-For", "198.51.100.31");
+            request.Headers.Add("X-Forwarded-For", partitionKey);
             request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", "wrong");
             using var response = await client.SendAsync(request);
             if (response.StatusCode == HttpStatusCode.TooManyRequests)
