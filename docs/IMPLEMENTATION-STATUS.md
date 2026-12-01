@@ -42,10 +42,10 @@ This document describes code present in the repository. It does not imply that a
 
 ## Not implemented / not verified
 
-- The Windows Service does not yet launch a SoftEther client connection or configure/verify the virtual Ethernet adapter.
-- No completed Windows SoftEther adapter/engine integration or verified Ethernet frame forwarding.
+- Initial SoftEther Windows controller now configures the VPN2 adapter and CSL VPN account, stores the per-device password through a restricted short-lived vpncmd batch file (not process arguments), selects TCP-only vs TCP+UDP acceleration, connects, checks AccountStatusGet for an established session, and assigns the IPAM IPv4 address with no default gateway.
+- The initial Windows SoftEther controller has not yet been validated on the target Windows host; adapter and packet forwarding behavior remain unverified.
 - No completed end-to-end L2 connectivity test between two Windows clients.
-- No automatic transport selection/fallback or reconnect supervisor.
+- The Service now has a basic reconnect loop and 30-second heartbeat against the 90-second lease; automatic transport selection/fallback and full adapter recovery remain unimplemented.
 - No WireGuard Windows integration and no WireGuard-over-TCP adapter.
 - No Service/Tray IPC contract or authorization boundary.
 - No device recovery/re-enrollment flow for lost/corrupt local identity.
@@ -83,11 +83,11 @@ This document describes code present in the repository. It does not imply that a
 
 ## Next implementation milestones
 
-1. **SoftEther Windows engine adapter:** configure the pinned client and isolated virtual adapter; connect using credentials already fetched by Service; never expose secrets to Tray.
-2. **Session supervision:** create/renew/release server leases in sync with actual engine state; reconnect after network changes and service restart.
+1. **Target-host validation:** install the pinned SoftEther VPN Client 4.44 Build 9807 on Windows, run the Service, and validate vpncmd command behavior, account state, adapter MAC/IP, no default route, and safe cleanup.
+2. **Data-plane acceptance:** test two Windows clients, L2 broadcast/unicast, TCP-only and TCP+UDP-acceleration packet captures, MTU, sleep/resume, server restart, and provisioning failure recovery.
 3. **Restricted IPC + Tray:** define a versioned named-pipe protocol, ACL it to the service identity and interactive user, and keep secrets inside the Service.
-4. **Integration tests:** two Windows clients, L2 broadcast/unicast, no default route, TCP/UDP behavior, sleep/resume, server restart, and provisioning failure recovery.
-5. **WireGuard, admin UI, packaging, security review, and release gates.**
+4. **Hardening:** ensure vpncmd timeouts kill child processes, handle partial connection failures, recover adapter state, and rotate credentials safely.
+5. **WireGuard, admin UI, signed packaging, security review, and release gates.**
 
 ## Build baselines
 
