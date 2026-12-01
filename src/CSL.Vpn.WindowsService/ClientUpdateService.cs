@@ -35,6 +35,7 @@ public sealed class ClientUpdateService(
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(LastCheckPath)!);
+        MarkCompletedUpdateIfNeeded();
         var commandListener = ListenForManualChecksAsync(stoppingToken);
 
         // First-run checks shortly after service startup; subsequent checks are
@@ -199,7 +200,7 @@ public sealed class ClientUpdateService(
                 return;
             }
 
-            WriteStatus("installing", $"Verified CSL VPN {releaseVersion}; starting silent update.");
+            WriteStatus("installing", $"Verified CSL VPN {releaseVersion}; starting silent update.", releaseVersion);
             var start = new ProcessStartInfo
             {
                 FileName = installerPath,
@@ -236,7 +237,32 @@ public sealed class ClientUpdateService(
         await input.CopyToAsync(output, cancellationToken);
     }
 
-    private void WriteStatus(string status, string message)
+    private void MarkCompletedUpdateIfNeeded()
+    {
+        try
+        {
+            if (!File.Exists(StatusPath) || !File.Exists(CurrentVersionPath)) return;
+            using var document = JsonDocument.Parse(File.ReadAllText(StatusPath));
+            var root = document.RootElement;
+            if (!root.TryGetProperty("status", out var status) || status.GetString() != "installing"
+                || !root.TryGetProperty("targetVersion", out var target)) return;
+            var targetVersion = target.GetString();
+            var installedVersion = File.ReadAllText(CurrentVersionPath).Trim();
+            if (targetVersion is not null
+                && Version.TryParse(NumericVersion(targetVersion), out var targetParsed)
+                && Version.TryParse(NumericVersion(installedVersion), out var installedParsed)
+                && installedParsed >= targetParsed)
+            {
+                WriteStatus("current", $"Updated successfully to {installedVersion}.");
+            }
+        }
+        catch (Exception exception) when (exception is IOException or JsonException or UnauthorizedAccessException)
+        {
+            logger.LogWarning(exception, "Could not reconcile the previous client update result.");
+        }
+    }
+
+    private void WriteStatus(string status, string message, string? targetVersion = null)
     {
         try
         {
@@ -245,6 +271,7 @@ public sealed class ClientUpdateService(
             {
                 status,
                 message,
+                targetVersion,
                 updatedAtUtc = DateTimeOffset.UtcNow,
             });
             File.WriteAllText(StatusPath, json);
