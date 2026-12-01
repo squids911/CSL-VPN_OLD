@@ -89,7 +89,7 @@ foreach ($helperName in 'Install-CslVpn.ps1', 'Uninstall-CslVpn.ps1') {
     [System.Management.Automation.Language.Parser]::ParseFile($helperPath, [ref]$tokens, [ref]$parseErrors) | Out-Null
     if ($parseErrors.Count -gt 0) {
         $details = ($parseErrors | ForEach-Object { $_.Message }) -join '; '
-        throw "PowerShell syntax validation failed for $helperName: $details"
+        throw "PowerShell syntax validation failed for $($helperName): $details"
     }
 }
 
