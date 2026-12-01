@@ -263,14 +263,14 @@ public sealed class SoftEtherTunnelManager(
         };
 
         process.Start();
+        var stdout = process.StandardOutput.ReadToEndAsync(cancellationToken);
+        var stderr = process.StandardError.ReadToEndAsync(cancellationToken);
+
         if (standardInput is not null)
         {
             await process.StandardInput.WriteLineAsync(standardInput.AsMemory(), cancellationToken);
         }
         process.StandardInput.Close();
-
-        var stdout = process.StandardOutput.ReadToEndAsync(cancellationToken);
-        var stderr = process.StandardError.ReadToEndAsync(cancellationToken);
         try
         {
             await process.WaitForExitAsync(timeout.Token);
