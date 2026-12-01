@@ -44,7 +44,9 @@ public sealed class AdminUiTests(ApiFixture fixture)
             new FormUrlEncodedContent(new Dictionary<string, string> { ["key"] = ApiFixture.AdminKey })))
         {
             Assert.Equal(HttpStatusCode.Redirect, login.StatusCode);
-            cookie = login.Headers.GetValues("Set-Cookie").Single().Split(';')[0];
+            var setCookie = login.Headers.GetValues("Set-Cookie").Single();
+            Assert.DoesNotContain("secure", setCookie, StringComparison.OrdinalIgnoreCase);
+            cookie = setCookie.Split(';')[0];
             Assert.StartsWith("csl_admin_ui=", cookie);
         }
 
@@ -168,6 +170,25 @@ public sealed class AdminUiTests(ApiFixture fixture)
         using var tampered = await client.SendAsync(
             WithCookie(new HttpRequestMessage(HttpMethod.Get, "/admin/ui/"), cookie[..^2] + "xx"));
         Assert.Equal(HttpStatusCode.Redirect, tampered.StatusCode);
+    }
+
+    [Fact]
+    public async Task Login_over_https_sets_secure_cookie()
+    {
+        using var client = fixture.CreateClient(new WebApplicationFactoryClientOptions
+        {
+            AllowAutoRedirect = false,
+        });
+
+        using var request = new HttpRequestMessage(HttpMethod.Post, new Uri("https://localhost/admin/ui/login"))
+        {
+            Content = new FormUrlEncodedContent(new Dictionary<string, string> { ["key"] = ApiFixture.AdminKey }),
+        };
+        using var login = await client.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.Redirect, login.StatusCode);
+        var setCookie = login.Headers.GetValues("Set-Cookie").Single();
+        Assert.Contains("secure", setCookie, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]
