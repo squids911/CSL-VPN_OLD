@@ -368,7 +368,7 @@ public static class AdminUiEndpoints
             <form method="post" action="/admin/ui/network-password" class="inline">
               <input type="hidden" name="csrf" value="{csrf}">
               <label>New password <input type="password" name="networkPassword" minlength="8" maxlength="256" required autocomplete="new-password"></label>
-              <label>Confirm <input type="password" name="confirmPassword" minlength="12" maxlength="256" required autocomplete="new-password"></label>
+              <label>Confirm <input type="password" name="confirmPassword" minlength="8" maxlength="256" required autocomplete="new-password"></label>
               <button type="submit">Save network password</button>
             </form>
             <p class="muted">Used only to enroll new devices. Stored as a PBKDF2-SHA256 verifier; never displayed again.</p>
