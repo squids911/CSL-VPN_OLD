@@ -65,8 +65,8 @@ if [[ "$tag" == "$current_tag" ]]; then
 fi
 if [[ "$tag" =~ ^v?([0-9]+)\.([0-9]+)\.([0-9]+)(\.([0-9]+))?$ \
    && "$current_tag" =~ ^v?([0-9]+)\.([0-9]+)\.([0-9]+)(\.([0-9]+))?$ ]]; then
-  latest_version="$(python3 -c 'import re,sys; m=re.match(r"^v?(\\d+)\\.(\\d+)\\.(\\d+)(?:\\.(\\d+))?$",sys.argv[1]); print(".".join(str(int(x or 0)) for x in m.groups()))' "$tag")"
-  installed_version="$(python3 -c 'import re,sys; m=re.match(r"^v?(\\d+)\\.(\\d+)\\.(\\d+)(?:\\.(\\d+))?$",sys.argv[1]); print(".".join(str(int(x or 0)) for x in m.groups()))' "$current_tag")"
+  latest_version="$(python3 -c 'import re,sys; m=re.match(r"^v?(\d+)\.(\d+)\.(\d+)(?:\.(\d+))?$",sys.argv[1]); print(".".join(str(int(x or 0)) for x in m.groups()))' "$tag")"
+  installed_version="$(python3 -c 'import re,sys; m=re.match(r"^v?(\d+)\.(\d+)\.(\d+)(?:\.(\d+))?$",sys.argv[1]); print(".".join(str(int(x or 0)) for x in m.groups()))' "$current_tag")"
   if dpkg --compare-versions "$latest_version" le "$installed_version"; then
     write_status "current" "GitHub latest ($tag) is not newer than the installed release ($current_tag); refusing downgrade."
     exit 0
