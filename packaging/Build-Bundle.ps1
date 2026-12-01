@@ -66,6 +66,70 @@ if (-not $resourceData) {
 # resource tree itself.
 Copy-Item -Path (Join-Path $resourceData.FullName '*') -Destination $softEtherStage -Recurse -Force
 
+# SoftEther's setup DATAFILE entries are not plain files. Each resource is
+# stored as a 4-byte little-endian uncompressed length followed by a zlib
+# stream. Copying these entries verbatim produces files that Windows cannot
+# execute (for example, vpnclient_x64.exe starts with length+78 9C, not MZ).
+function Expand-SoftEtherDataFile([string]$Path) {
+    $bytes = [System.IO.File]::ReadAllBytes($Path)
+    if ($bytes.Length -ge 2 -and $bytes[0] -eq 0x4D -and $bytes[1] -eq 0x5A) {
+        return
+    }
+    if ($bytes.Length -lt 7) {
+        throw "SoftEther resource is too short to be a wrapped file: $Path"
+    }
+
+    $expectedLength = [BitConverter]::ToUInt32($bytes, 0)
+    $cmf = [int]$bytes[4]
+    $flg = [int]$bytes[5]
+    if (($cmf -band 0x0F) -ne 8 -or ((($cmf -shl 8) + $flg) % 31) -ne 0) {
+        throw "SoftEther resource is neither a plain MZ executable nor a length-prefixed zlib stream: $Path"
+    }
+    if ($expectedLength -le 0 -or $expectedLength -gt 536870912) {
+        throw "SoftEther resource declares an invalid expanded size ($expectedLength): $Path"
+    }
+
+    $inputStream = [System.IO.MemoryStream]::new($bytes, 4, $bytes.Length - 4, $false)
+    $zlibStream = [System.IO.Compression.ZLibStream]::new(
+        $inputStream, [System.IO.Compression.CompressionMode]::Decompress)
+    $outputStream = [System.IO.MemoryStream]::new()
+    try {
+        $zlibStream.CopyTo($outputStream)
+        $expanded = $outputStream.ToArray()
+    }
+    finally {
+        $outputStream.Dispose()
+        $zlibStream.Dispose()
+        $inputStream.Dispose()
+    }
+
+    if ($expanded.Length -ne $expectedLength) {
+        throw "SoftEther resource length mismatch for $Path. Expected $expectedLength bytes, got $($expanded.Length)."
+    }
+    [System.IO.File]::WriteAllBytes($Path, $expanded)
+    Write-Host ("Expanded SoftEther resource: {0} ({1:N0} bytes)" -f (Split-Path $Path -Leaf), $expanded.Length)
+}
+
+function Assert-X64PeExecutable([string]$Path) {
+    $bytes = [System.IO.File]::ReadAllBytes($Path)
+    if ($bytes.Length -lt 64 -or $bytes[0] -ne 0x4D -or $bytes[1] -ne 0x5A) {
+        throw "SoftEther executable has no valid MZ header: $Path"
+    }
+    $peOffset = [BitConverter]::ToInt32($bytes, 0x3C)
+    if ($peOffset -lt 64 -or $peOffset + 6 -gt $bytes.Length -or
+        [System.Text.Encoding]::ASCII.GetString($bytes, $peOffset, 4) -ne "PE`0`0") {
+        throw "SoftEther executable has an invalid PE header: $Path"
+    }
+    $machine = [BitConverter]::ToUInt16($bytes, $peOffset + 4)
+    if ($machine -ne 0x8664) {
+        throw ("SoftEther executable is not AMD64 (PE machine 0x{0:X4}): {1}" -f $machine, $Path)
+    }
+}
+
+Get-ChildItem -Path $softEtherStage -File -Recurse | ForEach-Object {
+    Expand-SoftEtherDataFile $_.FullName
+}
+
 $rawHamcore = Join-Path $softEtherStage 'RAW_HAMCORE.SE2'
 if (Test-Path $rawHamcore) {
     Move-Item -Path $rawHamcore -Destination (Join-Path $softEtherStage 'hamcore.se2') -Force
@@ -76,6 +140,11 @@ foreach ($required in 'vpnclient_x64.exe', 'hamcore.se2', 'vpncmd_x64.exe') {
         throw "The extracted SoftEther DATAFILE payload is missing $required."
     }
 }
+
+# Fail the build here rather than shipping a broken executable inside a valid
+# looking installer. Both programs must be real 64-bit Windows PE binaries.
+Assert-X64PeExecutable (Join-Path $softEtherStage 'vpnclient_x64.exe')
+Assert-X64PeExecutable (Join-Path $softEtherStage 'vpncmd_x64.exe')
 
 Copy-Item (Join-Path $PSScriptRoot 'Install-CslVpn.ps1') $stage
 Copy-Item (Join-Path $PSScriptRoot 'Uninstall-CslVpn.ps1') $stage
