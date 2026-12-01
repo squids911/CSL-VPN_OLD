@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using CslVpn.Shared.Contracts;
 using Npgsql;
+using Microsoft.AspNetCore.Http;
 using Xunit;
 
 namespace CSL.Vpn.IntegrationTests;
@@ -70,7 +71,7 @@ public sealed class RateLimitingTests(ApiFixture fixture)
         for (var attempt = 0; attempt < 31; attempt++)
         {
             using var request = new HttpRequestMessage(HttpMethod.Post, "/enroll");
-            request.Headers.Add("X-Forwarded-For", $"spoof-{attempt}-{Guid.NewGuid():N}");
+            request.Headers.Add("X-Forwarded-For", "198.51.100.31");
             request.Content = JsonContent.Create(new EnrollRequest("wrong-code", "rl", null));
             using var response = await client.SendAsync(request);
 
@@ -96,7 +97,7 @@ public sealed class RateLimitingTests(ApiFixture fixture)
         for (var attempt = 0; attempt < 121; attempt++)
         {
             using var request = new HttpRequestMessage(HttpMethod.Post, "/session/heartbeat");
-            request.Headers.Add("X-Forwarded-For", $"spoof-{attempt}-{Guid.NewGuid():N}");
+            request.Headers.Add("X-Forwarded-For", "198.51.100.31");
             request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", "wrong");
             using var response = await client.SendAsync(request);
             if (response.StatusCode == HttpStatusCode.TooManyRequests)
@@ -106,5 +107,29 @@ public sealed class RateLimitingTests(ApiFixture fixture)
         }
 
         Assert.Equal(1, tooManyRequests);
+    }
+}
+
+/// <summary>Forwarded addresses are trusted only when the direct peer is the configured proxy.</summary>
+public sealed class ForwardedIpTrustTests
+{
+    [Fact]
+    public void Untrusted_peer_cannot_choose_rate_limit_partition_with_forwarded_header()
+    {
+        var context = new DefaultHttpContext();
+        context.Connection.RemoteIpAddress = IPAddress.Parse("203.0.113.20");
+        context.Request.Headers["X-Forwarded-For"] = "198.51.100.77";
+
+        Assert.Equal("203.0.113.20", ClientIpPartitionKey.Get(context, "203.0.113.21"));
+    }
+
+    [Fact]
+    public void Trusted_proxy_uses_last_valid_forwarded_hop()
+    {
+        var context = new DefaultHttpContext();
+        context.Connection.RemoteIpAddress = IPAddress.Parse("127.0.0.1");
+        context.Request.Headers["X-Forwarded-For"] = "192.0.2.10, 198.51.100.44";
+
+        Assert.Equal("198.51.100.44", ClientIpPartitionKey.Get(context, "127.0.0.1"));
     }
 }
