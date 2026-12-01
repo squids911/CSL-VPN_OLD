@@ -87,10 +87,17 @@ if [[ ! -f "$source_dir/src/CSL.Vpn.ControlPlane/Dockerfile" ]]; then
 fi
 
 COMPOSE_FILE="$source_dir/deploy/compose.yaml"
-if [[ ! -f "$COMPOSE_FILE" ]]; then
-  write_status "error" "Release $tag does not contain deploy/compose.yaml."
-  exit 1
-fi
+for required in \
+  "$COMPOSE_FILE" \
+  "$source_dir/deploy/update-server.sh" \
+  "$source_dir/deploy/csl-vpn-server-update.service" \
+  "$source_dir/deploy/csl-vpn-server-update.timer" \
+  "$source_dir/deploy/csl-vpn-server-update.path"; do
+  if [[ ! -f "$required" ]]; then
+    write_status "error" "Release $tag is missing required updater file: $required"
+    exit 1
+  fi
+done
 
 cat >"$OVERRIDE_FILE" <<YAML
 services:
@@ -166,6 +173,15 @@ YAML
   write_status "error" "Health check failed. Database backup restored and previous API image restarted."
   exit 1
 fi
+
+# Refresh the host updater and its systemd schedule from the same verified
+# release after the API has passed readiness.
+install -o root -g root -m 0750 "$source_dir/deploy/update-server.sh" "$DEPLOY_ROOT/deploy/update-server.sh"
+install -o root -g root -m 0644 "$source_dir/deploy/csl-vpn-server-update.service" /etc/systemd/system/csl-vpn-server-update.service
+install -o root -g root -m 0644 "$source_dir/deploy/csl-vpn-server-update.timer" /etc/systemd/system/csl-vpn-server-update.timer
+install -o root -g root -m 0644 "$source_dir/deploy/csl-vpn-server-update.path" /etc/systemd/system/csl-vpn-server-update.path
+systemctl daemon-reload
+systemctl enable --now csl-vpn-server-update.timer csl-vpn-server-update.path
 
 printf '%s\n' "$tag" >"$STATE_ROOT/current-tag"
 printf '%s\n' "$image_tag" >"$STATE_ROOT/current-image"
