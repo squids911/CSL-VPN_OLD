@@ -32,7 +32,7 @@ cp deploy/.env.example deploy/.env
 openssl rand -hex 32
 ```
 
-Edit `deploy/.env`: replace `POSTGRES_PASSWORD` and `ADMIN_API_KEY` with generated random hex values. Do not commit or send this file. The hex format avoids connection-string delimiter characters. `ADMIN_API_KEY` guards the `/admin` surface (enrollment codes, device revocation).
+Edit `deploy/.env`: replace `POSTGRES_PASSWORD` and `ADMIN_API_KEY` with generated random hex values. Do not commit or send this file. The hex format avoids connection-string delimiter characters. `ADMIN_API_KEY` guards the `/admin` surface (device listing and revocation). The shared network password for automatic device enrollment is configured separately in `/admin/ui`.
 
 Validate the Compose configuration and start the services:
 
