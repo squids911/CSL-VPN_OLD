@@ -85,9 +85,6 @@ internal sealed class TrayContext : ApplicationContext
             var status = root.TryGetProperty("status", out var statusElement)
                 ? statusElement.GetString()
                 : null;
-            var message = root.TryGetProperty("message", out var messageElement)
-                ? messageElement.GetString()
-                : null;
             return status switch
             {
                 "checking" => "Updates: checking...",
