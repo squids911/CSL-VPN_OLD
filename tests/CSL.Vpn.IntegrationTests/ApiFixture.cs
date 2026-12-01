@@ -32,6 +32,7 @@ public sealed class ApiFixture : WebApplicationFactory<Program>, IAsyncLifetime
                 ["AdminApiKey"] = AdminKey,
                 ["Radius:SharedSecret"] = RadiusSecret,
                 ["Radius:Port"] = "0",
+                ["RateLimiting:TrustedProxyIp"] = "127.0.0.1",
             });
         });
     }
@@ -53,3 +54,4 @@ public sealed class ApiFixture : WebApplicationFactory<Program>, IAsyncLifetime
         await base.DisposeAsync();
     }
 }
+

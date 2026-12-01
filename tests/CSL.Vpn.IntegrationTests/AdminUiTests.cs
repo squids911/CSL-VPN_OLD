@@ -121,11 +121,11 @@ public sealed class AdminUiTests(ApiFixture fixture)
     [Fact]
     public async Task Login_is_rate_limited()
     {
-        using var client = fixture.CreateClient(new WebApplicationFactoryClientOptions
+        using var isolatedFactory = fixture.WithWebHostBuilder(_ => { });
+        using var client = isolatedFactory.CreateClient(new WebApplicationFactoryClientOptions
         {
             AllowAutoRedirect = false,
         });
-        var partitionKey = $"ui-test-{Guid.NewGuid():N}";
 
         var tooMany = 0;
         for (var attempt = 0; attempt < 11; attempt++)
@@ -134,7 +134,6 @@ public sealed class AdminUiTests(ApiFixture fixture)
             {
                 Content = new FormUrlEncodedContent(new Dictionary<string, string> { ["key"] = "wrong" }),
             };
-            request.Headers.Add("X-Forwarded-For", partitionKey);
             using var response = await client.SendAsync(request);
             if (response.StatusCode == HttpStatusCode.TooManyRequests)
             {

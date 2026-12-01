@@ -1,13 +1,14 @@
 using System.Reflection;
+using System.Text.RegularExpressions;
 using Npgsql;
 
 namespace CSL.Vpn.ControlPlane;
 
 /// <summary>
 /// Applies db/migrations embedded in the assembly, in file-name order, and
-/// records them in schema_migrations. Migrations carry their own
-/// transactions (BEGIN/COMMIT in the .sql files), so each file is all or
-/// nothing; the marker row is written right after.
+/// records them in schema_migrations. A PostgreSQL advisory lock serializes
+/// startup across replicas, and each migration plus its marker is committed
+/// in one transaction. SQL files retain BEGIN/COMMIT for first-boot scripts.
 ///
 /// Baseline rule for databases that predate the migrator: if the devices
 /// table already exists, 0001 is recorded as applied without re-running, and
@@ -39,34 +40,65 @@ public static class MigrationRunner
             await command.ExecuteNonQueryAsync(cancellationToken);
         }
 
-        var applied = await LoadAppliedAsync(connection, cancellationToken);
-        if (applied.Count == 0)
+        await using (var lockCommand = new NpgsqlCommand(
+            "SELECT pg_advisory_lock(1936941426, 1)", connection))
         {
-            await ApplyBaselineIfLegacyAsync(connection, applied, logger, cancellationToken);
+            await lockCommand.ExecuteNonQueryAsync(cancellationToken);
         }
 
-        foreach (var (name, sql) in migrations)
+        try
         {
-            if (applied.Contains(name))
+            var applied = await LoadAppliedAsync(connection, cancellationToken);
+            if (applied.Count == 0)
             {
-                continue;
+                await using var baselineTransaction = await connection.BeginTransactionAsync(cancellationToken);
+                await ApplyBaselineIfLegacyAsync(
+                    connection, baselineTransaction, applied, logger, cancellationToken);
+                await baselineTransaction.CommitAsync(cancellationToken);
             }
 
-            logger.LogInformation("Applying database migration {Migration}.", name);
-            await using (var command = new NpgsqlCommand(sql, connection))
+            foreach (var (name, sql) in migrations)
             {
-                await command.ExecuteNonQueryAsync(cancellationToken);
-            }
+                if (applied.Contains(name))
+                {
+                    continue;
+                }
 
-            await using (var marker = new NpgsqlCommand(
-                "INSERT INTO schema_migrations (name) VALUES (@name)", connection))
-            {
-                marker.Parameters.AddWithValue("name", name);
-                await marker.ExecuteNonQueryAsync(cancellationToken);
-            }
+                logger.LogInformation("Applying database migration {Migration}.", name);
+                await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+                var executableSql = RemoveOuterTransactionStatements(sql);
+                await using (var command = new NpgsqlCommand(executableSql, connection, transaction))
+                {
+                    await command.ExecuteNonQueryAsync(cancellationToken);
+                }
 
-            logger.LogInformation("Migration {Migration} applied.", name);
+                await using (var marker = new NpgsqlCommand(
+                    "INSERT INTO schema_migrations (name) VALUES (@name)", connection, transaction))
+                {
+                    marker.Parameters.AddWithValue("name", name);
+                    await marker.ExecuteNonQueryAsync(cancellationToken);
+                }
+
+                await transaction.CommitAsync(cancellationToken);
+                applied.Add(name);
+                logger.LogInformation("Migration {Migration} applied.", name);
+            }
         }
+        finally
+        {
+            await using var unlockCommand = new NpgsqlCommand(
+                "SELECT pg_advisory_unlock(1936941426, 1)", connection);
+            await unlockCommand.ExecuteNonQueryAsync(CancellationToken.None);
+        }
+    }
+
+    private static string RemoveOuterTransactionStatements(string sql)
+    {
+        // Migration files retain BEGIN/COMMIT for PostgreSQL first-boot
+        // init scripts. The runtime runner owns the transaction so the schema
+        // change and schema_migrations marker commit together.
+        sql = Regex.Replace(sql, @"(?im)^\s*BEGIN\s*;\s*$", string.Empty);
+        return Regex.Replace(sql, @"(?im)^\s*COMMIT\s*;\s*$", string.Empty);
     }
 
     private static async Task<NpgsqlConnection> OpenWithRetryAsync(
@@ -101,43 +133,54 @@ public static class MigrationRunner
     }
 
     private static async Task ApplyBaselineIfLegacyAsync(
-        NpgsqlConnection connection, HashSet<string> applied, ILogger logger, CancellationToken cancellationToken)
+        NpgsqlConnection connection,
+        NpgsqlTransaction transaction,
+        HashSet<string> applied,
+        ILogger logger,
+        CancellationToken cancellationToken)
     {
         var devicesExists = await ScalarAsync<bool>(
-            connection, "SELECT to_regclass('public.devices') IS NOT NULL", cancellationToken);
+            connection, transaction, "SELECT to_regclass('public.devices') IS NOT NULL", cancellationToken);
         if (!devicesExists)
         {
             return; // Fresh database: every migration runs normally.
         }
 
-        await MarkAppliedAsync(connection, applied, "0001_initial.sql", cancellationToken);
+        await MarkAppliedAsync(connection, transaction, applied, "0001_initial.sql", cancellationToken);
         logger.LogInformation("Baseline: existing database detected, recorded 0001_initial.sql as applied.");
 
         var gatewayGone = await ScalarAsync<bool>(
-            connection,
+            connection, transaction,
             "SELECT NOT EXISTS (SELECT 1 FROM address_pool WHERE address = '10.255.0.1')",
             cancellationToken);
         if (gatewayGone)
         {
-            await MarkAppliedAsync(connection, applied, "0002_exclude_gateway.sql", cancellationToken);
+            await MarkAppliedAsync(connection, transaction, applied, "0002_exclude_gateway.sql", cancellationToken);
             logger.LogInformation("Baseline: gateway address already excluded, recorded 0002_exclude_gateway.sql as applied.");
         }
     }
 
     private static async Task MarkAppliedAsync(
-        NpgsqlConnection connection, HashSet<string> applied, string name, CancellationToken cancellationToken)
+        NpgsqlConnection connection,
+        NpgsqlTransaction transaction,
+        HashSet<string> applied,
+        string name,
+        CancellationToken cancellationToken)
     {
         await using var command = new NpgsqlCommand(
-            "INSERT INTO schema_migrations (name) VALUES (@name) ON CONFLICT DO NOTHING", connection);
+            "INSERT INTO schema_migrations (name) VALUES (@name) ON CONFLICT DO NOTHING", connection, transaction);
         command.Parameters.AddWithValue("name", name);
         await command.ExecuteNonQueryAsync(cancellationToken);
         applied.Add(name);
     }
 
     private static async Task<T> ScalarAsync<T>(
-        NpgsqlConnection connection, string sql, CancellationToken cancellationToken)
+        NpgsqlConnection connection,
+        NpgsqlTransaction transaction,
+        string sql,
+        CancellationToken cancellationToken)
     {
-        await using var command = new NpgsqlCommand(sql, connection);
+        await using var command = new NpgsqlCommand(sql, connection, transaction);
         return (T)(await command.ExecuteScalarAsync(cancellationToken))!;
     }
 
