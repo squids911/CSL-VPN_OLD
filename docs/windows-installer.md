@@ -20,7 +20,7 @@ The build downloads the SoftEther client from the official SoftEther download mi
 - Registers CSL VPN Agent as LocalSystem / Automatic, dependent on SEVPNCLIENT, with service recovery actions.
 - Enables the SoftEther tunnel in the installed service configuration. The tunnel uses v.csl.by:5555, hub CSL, and the control-plane-assigned static IPv4 address with no default gateway.
 - Removes the legacy CSL VPN Client service and replaces an existing CSL VPN Agent registration. Existing ProgramData device identity is preserved.
-- Prompts for the one-time enrollment code. If skipped, the service waits for a code in %ProgramData%\CSL VPN\enrollment-code.txt.
+- Does not ask for credentials during setup. On first Windows logon, the tray prompts for the shared network password configured by the administrator in `/admin/ui`; the service sends it to the API over HTTPS and automatically registers the device.
 - Starts the Tray at user logon. The Tray reads the non-secret status file; device credentials remain protected to SYSTEM and Administrators.
 - Uninstall removes the CSL VPN and its bundled SoftEther service but preserves device identity and state by default.
 
