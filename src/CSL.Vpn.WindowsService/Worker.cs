@@ -4,7 +4,7 @@ using CSL.Vpn.WindowsService.Tunnel;
 namespace CSL.Vpn.WindowsService;
 
 /// <summary>
-/// Agent loop: enroll with a one-time code when one is available, otherwise
+/// Agent loop: enroll using a password supplied through the interactive tray, then
 /// heartbeat the control plane and keep the optional SoftEther tunnel alive.
 /// </summary>
 public sealed class Worker(
@@ -19,9 +19,6 @@ public sealed class Worker(
 
     private string StateFile =>
         configuration["ControlPlane:StateFile"] ?? @"C:\ProgramData\CSL VPN\state.json";
-
-    private string EnrollmentCodeFile =>
-        configuration["ControlPlane:EnrollmentCodeFile"] ?? @"C:\ProgramData\CSL VPN\enrollment-code.txt";
 
     private TimeSpan HeartbeatInterval =>
         TimeSpan.FromSeconds(Math.Max(10, configuration.GetValue("ControlPlane:HeartbeatIntervalSeconds", 60)));
@@ -87,7 +84,7 @@ public sealed class Worker(
         if (heartbeat.Unauthorized)
         {
             logger.LogWarning(
-                "The control plane rejected the device credential; forgetting it and waiting for a new enrollment code.");
+                "The control plane rejected the device credential; forgetting it and requesting the network password again.");
             await tunnel.DisconnectAsync(cancellationToken);
             state.SetTunnel(tunnel.Enabled ? "down" : null);
             identityStore.Delete();
@@ -103,21 +100,23 @@ public sealed class Worker(
 
     private async Task<bool> TryEnrollAsync(CancellationToken cancellationToken)
     {
-        if (!TryReadEnrollmentCode(out var code))
-        {
-            state.Update(
-                "waiting_for_enrollment_code",
-                message: $"Place a one-time enrollment code into {EnrollmentCodeFile}.");
-            PersistState();
+        state.Update(
+            "waiting_for_network_password",
+            message: "Enter the CSL VPN network password in the tray menu.");
+        PersistState();
+
+        var networkPassword = await NetworkPasswordPipe.ReceiveAsync(
+            TimeSpan.FromSeconds(15), cancellationToken);
+        if (networkPassword is null)
             return false;
-        }
 
         var deviceId = identityStore.LoadOrCreateDeviceId();
-        var result = await client.EnrollAsync(code, Environment.MachineName, deviceId, cancellationToken);
+        var result = await client.EnrollAsync(
+            networkPassword, Environment.MachineName, deviceId, cancellationToken);
+
         if (result.Success && result.Value is not null)
         {
             identityStore.Save(new ClientIdentity(result.Value.DeviceId, result.Value.Credential));
-            DeleteEnrollmentCode();
             state.Update("enrolled", result.Value.Address, message: "Enrollment successful.");
             PersistState();
             logger.LogInformation(
@@ -127,51 +126,17 @@ public sealed class Worker(
             return false; // next tick starts heartbeats immediately
         }
 
-        state.Update("enrollment_failed", message: result.Error);
+        var message = result.Error switch
+        {
+            "network_not_configured" => "The network password has not been configured by the administrator yet.",
+            "invalid_network_password" => "The network password was rejected. Check it and try again.",
+            "display_name_in_use" => "The device name is already in use. Contact the administrator.",
+            _ => "Enrollment failed. Check the network connection and try again.",
+        };
+        state.Update("enrollment_failed", message: message);
         PersistState();
-        logger.LogWarning("Enrollment failed: {Error}", result.Error);
+        logger.LogWarning("Enrollment failed with result {Error}.", result.Error);
         return false;
-    }
-
-    private bool TryReadEnrollmentCode(out string code)
-    {
-        code = string.Empty;
-        try
-        {
-            if (!File.Exists(EnrollmentCodeFile))
-            {
-                return false;
-            }
-
-            var content = File.ReadAllText(EnrollmentCodeFile).Trim();
-            if (content.Length is 0 or > 128)
-            {
-                return false;
-            }
-
-            code = content;
-            return true;
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-        {
-            logger.LogWarning(exception, "Could not read the enrollment code file.");
-            return false;
-        }
-    }
-
-    private void DeleteEnrollmentCode()
-    {
-        try
-        {
-            if (File.Exists(EnrollmentCodeFile))
-            {
-                File.Delete(EnrollmentCodeFile);
-            }
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-        {
-            logger.LogWarning(exception, "Could not delete the used enrollment code file.");
-        }
     }
 
     private void PersistState()
