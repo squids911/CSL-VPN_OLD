@@ -153,12 +153,17 @@ public sealed class ClientUpdateService(
 
             var installerName = $"CSL-VPN-Setup-{releaseVersion}.exe";
             var assets = root.GetProperty("assets").EnumerateArray().ToArray();
-            var installerUrl = assets.FirstOrDefault(x =>
-                string.Equals(x.GetProperty("name").GetString(), installerName, StringComparison.Ordinal))?
-                .GetProperty("browser_download_url").GetString();
-            var checksumUrl = assets.FirstOrDefault(x =>
-                string.Equals(x.GetProperty("name").GetString(), "SHA256SUMS.txt", StringComparison.Ordinal))?
-                .GetProperty("browser_download_url").GetString();
+            string? FindAssetUrl(string name)
+            {
+                foreach (var asset in assets)
+                {
+                    if (string.Equals(asset.GetProperty("name").GetString(), name, StringComparison.Ordinal))
+                        return asset.GetProperty("browser_download_url").GetString();
+                }
+                return null;
+            }
+            var installerUrl = FindAssetUrl(installerName);
+            var checksumUrl = FindAssetUrl("SHA256SUMS.txt");
             if (string.IsNullOrWhiteSpace(installerUrl) || string.IsNullOrWhiteSpace(checksumUrl))
             {
                 WriteStatus("error", $"Release {tag} is missing the installer or SHA256SUMS.txt.");
