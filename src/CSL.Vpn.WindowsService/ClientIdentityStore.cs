@@ -1,4 +1,5 @@
 using System.Security.AccessControl;
+using System.Security.Principal;
 using System.Text.Json;
 
 namespace CSL.Vpn.WindowsService;
@@ -29,12 +30,14 @@ public sealed class ClientIdentityStore(ILogger<ClientIdentityStore> logger, ICo
                 return null;
             }
 
+            RestrictDirectoryAcl(DirectoryPath);
+            RestrictFileAcl(IdentityFile);
             var identity = JsonSerializer.Deserialize<ClientIdentity>(File.ReadAllText(IdentityFile));
             return identity is { Credential.Length: > 0 } ? identity : null;
         }
-        catch (Exception exception) when (exception is IOException or JsonException or UnauthorizedAccessException)
+        catch (Exception exception)
         {
-            logger.LogWarning(exception, "Could not read the stored device identity; will enroll again.");
+            logger.LogWarning(exception, "Could not securely read the stored device identity; will enroll again.");
             return null;
         }
     }
@@ -78,9 +81,21 @@ public sealed class ClientIdentityStore(ILogger<ClientIdentityStore> logger, ICo
     public void Save(ClientIdentity identity)
     {
         Directory.CreateDirectory(DirectoryPath);
-        File.WriteAllText(IdentityFile, JsonSerializer.Serialize(identity));
-        File.WriteAllText(DeviceIdFile, identity.DeviceId.ToString("D"));
-        TryRestrictAcl(IdentityFile);
+        RestrictDirectoryAcl(DirectoryPath);
+
+        var temporaryFile = IdentityFile + ".new";
+        try
+        {
+            File.WriteAllText(temporaryFile, JsonSerializer.Serialize(identity));
+            RestrictFileAcl(temporaryFile);
+            File.Move(temporaryFile, IdentityFile, overwrite: true);
+            File.WriteAllText(DeviceIdFile, identity.DeviceId.ToString("D"));
+        }
+        catch
+        {
+            TryDelete(temporaryFile);
+            throw;
+        }
     }
 
     public void Delete()
@@ -98,22 +113,41 @@ public sealed class ClientIdentityStore(ILogger<ClientIdentityStore> logger, ICo
         }
     }
 
-    private void TryRestrictAcl(string path)
+    private static void RestrictDirectoryAcl(string path)
+    {
+        var directory = new DirectoryInfo(path);
+        var security = directory.GetAccessControl();
+        security.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
+        security.SetAccessRule(new FileSystemAccessRule(
+            new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null), FileSystemRights.FullControl,
+            InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit,
+            PropagationFlags.None, AccessControlType.Allow));
+        security.SetAccessRule(new FileSystemAccessRule(
+            new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null), FileSystemRights.FullControl,
+            InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit,
+            PropagationFlags.None, AccessControlType.Allow));
+        directory.SetAccessControl(security);
+    }
+
+    private static void RestrictFileAcl(string path)
+    {
+        var file = new FileInfo(path);
+        var security = file.GetAccessControl();
+        security.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
+        security.SetAccessRule(new FileSystemAccessRule(
+            new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null), FileSystemRights.FullControl, AccessControlType.Allow));
+        security.SetAccessRule(new FileSystemAccessRule(
+            new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null), FileSystemRights.FullControl, AccessControlType.Allow));
+        file.SetAccessControl(security);
+    }
+
+    private static void TryDelete(string path)
     {
         try
         {
-            var fileInfo = new FileInfo(path);
-            var security = fileInfo.GetAccessControl();
-            security.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
-            security.ResetAccessRule(new FileSystemAccessRule(
-                "SYSTEM", FileSystemRights.FullControl, AccessControlType.Allow));
-            security.AddAccessRule(new FileSystemAccessRule(
-                "Administrators", FileSystemRights.FullControl, AccessControlType.Allow));
-            fileInfo.SetAccessControl(security);
+            if (File.Exists(path)) File.Delete(path);
         }
-        catch (Exception exception)
-        {
-            logger.LogWarning(exception, "Could not restrict ACLs on {Path}.", path);
-        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
     }
 }

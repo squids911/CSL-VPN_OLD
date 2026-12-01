@@ -18,6 +18,13 @@ builder.Services.AddSingleton(serviceProvider =>
 
 builder.Services.AddHostedService<CleanupService>();
 
+// The IP-binding reconciler starts before RADIUS. When enabled it clears
+// readiness flags first, then applies and verifies per-GUID SoftEther ACLs.
+builder.Services.AddHttpClient(nameof(CSL.Vpn.ControlPlane.Security.SoftEtherIpBindingService));
+builder.Services.AddSingleton<CSL.Vpn.ControlPlane.Security.SoftEtherIpBindingService>();
+builder.Services.AddHostedService(serviceProvider =>
+    serviceProvider.GetRequiredService<CSL.Vpn.ControlPlane.Security.SoftEtherIpBindingService>());
+
 // RADIUS facade for the VPN data plane: SoftEther delegates authentication
 // to this service (wildcard "*" user). Enabled only when Radius:SharedSecret
 // is configured; binds UDP inside the container and is published on loopback.
@@ -25,10 +32,14 @@ builder.Services.AddSingleton<CSL.Vpn.ControlPlane.Security.RadiusServer>();
 builder.Services.AddHostedService(serviceProvider =>
     serviceProvider.GetRequiredService<CSL.Vpn.ControlPlane.Security.RadiusServer>());
 
-// Brute-force protection. The API sits behind Nginx Proxy Manager, so the
-// client partition key is the first X-Forwarded-For hop, falling back to the
-// direct peer address. Limits are deliberately generous for legitimate use:
-// a device enrolls once and heartbeats every 60 seconds.
+// Brute-force protection. X-Forwarded-For is accepted only from the explicitly
+// configured reverse-proxy peer. The rightmost address is used because common
+// proxy configurations append the observed client address to the header.
+// Without a trusted proxy configured, the direct peer address is always used.
+var trustedProxyIp = builder.Configuration["RateLimiting:TrustedProxyIp"];
+
+// Limits are deliberately generous for legitimate use: a device enrolls once
+// and heartbeats every 60 seconds.
 builder.Services.AddRateLimiter(options =>
 {
     options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
@@ -39,7 +50,7 @@ builder.Services.AddRateLimiter(options =>
             new ErrorResponse("rate_limited"), cancellationToken));
     };
     options.AddPolicy("enrollment", httpContext => RateLimitPartition.GetFixedWindowLimiter(
-        ClientPartitionKey(httpContext),
+        ClientIpPartitionKey.Get(httpContext, trustedProxyIp),
         _ => new FixedWindowRateLimiterOptions
         {
             PermitLimit = 30,
@@ -47,7 +58,7 @@ builder.Services.AddRateLimiter(options =>
             QueueLimit = 0,
         }));
     options.AddPolicy("session", httpContext => RateLimitPartition.GetFixedWindowLimiter(
-        ClientPartitionKey(httpContext),
+        ClientIpPartitionKey.Get(httpContext, trustedProxyIp),
         _ => new FixedWindowRateLimiterOptions
         {
             PermitLimit = 120,
@@ -55,7 +66,7 @@ builder.Services.AddRateLimiter(options =>
             QueueLimit = 0,
         }));
     options.AddPolicy("adminui", httpContext => RateLimitPartition.GetFixedWindowLimiter(
-        ClientPartitionKey(httpContext),
+        ClientIpPartitionKey.Get(httpContext, trustedProxyIp),
         _ => new FixedWindowRateLimiterOptions
         {
             PermitLimit = 10,
@@ -72,21 +83,6 @@ await MigrationRunner.ApplyAsync(
     app.Services.GetRequiredService<NpgsqlDataSource>(), app.Logger);
 
 app.UseRateLimiter();
-
-static string ClientPartitionKey(HttpContext context)
-{
-    var forwardedFor = context.Request.Headers["X-Forwarded-For"].ToString();
-    if (!string.IsNullOrWhiteSpace(forwardedFor))
-    {
-        var firstHop = forwardedFor.Split(',', StringSplitOptions.TrimEntries)[0];
-        if (firstHop.Length > 0)
-        {
-            return firstHop;
-        }
-    }
-
-    return context.Connection.RemoteIpAddress?.ToString() ?? "unknown";
-}
 
 // Liveness: the API process is running. No dependencies are touched.
 app.MapGet("/health/live", () => Results.Ok(new { status = "live" }));
