@@ -25,7 +25,7 @@ public static class AdminUiEndpoints
         ui.MapPost("/logout", Logout).AddEndpointFilter(AuthFilter).AddEndpointFilter(CsrfFilter);
 
         ui.MapGet("/", DashboardAsync).AddEndpointFilter(AuthFilter);
-        ui.MapPost("/codes", CreateCodeAsync)
+        ui.MapPost("/network-password", SetNetworkPasswordAsync)
             .AddEndpointFilter(AuthFilter).AddEndpointFilter(CsrfFilter);
         ui.MapPost("/devices/{deviceId:guid}/revoke", RevokeAsync)
             .AddEndpointFilter(AuthFilter).AddEndpointFilter(CsrfFilter);
@@ -79,32 +79,31 @@ public static class AdminUiEndpoints
         return await RenderDashboardAsync(http, configuration, dataSource, null, cancellationToken);
     }
 
-    private static async Task<IResult> CreateCodeAsync(
-        HttpContext http, IConfiguration configuration, NpgsqlDataSource dataSource, CancellationToken cancellationToken)
+    private static async Task<IResult> SetNetworkPasswordAsync(
+        HttpContext http, NpgsqlDataSource dataSource, CancellationToken cancellationToken)
     {
         var form = await http.Request.ReadFormAsync(cancellationToken);
-        if (!int.TryParse(form["expiresInMinutes"], out var minutes) || minutes is < 1 or > 10080)
-        {
-            minutes = 60;
-        }
+        var password = form["networkPassword"].ToString();
+        var confirmation = form["confirmPassword"].ToString();
+        if (password.Length < 12 || password.Length > 256)
+            return Results.BadRequest("Network password must contain 12–256 characters.");
+        if (!string.Equals(password, confirmation, StringComparison.Ordinal))
+            return Results.BadRequest("Password confirmation does not match.");
 
-        var code = TokenService.NewToken(16);
-        var expiresAt = DateTimeOffset.UtcNow.AddMinutes(minutes);
-
-        await using var command = dataSource.CreateCommand(
-            "INSERT INTO enrollment_codes (code_hash, expires_at) VALUES (@hash, @expires)");
-        command.Parameters.AddWithValue("hash", TokenService.Hash(code));
-        command.Parameters.AddWithValue("expires", expiresAt);
+        var (salt, hash) = NetworkPasswordService.CreateVerifier(password);
+        await using var command = dataSource.CreateCommand("""
+            INSERT INTO network_settings (id, password_salt, password_hash, password_updated_at)
+            VALUES (1, @salt, @hash, now())
+            ON CONFLICT (id) DO UPDATE
+            SET password_salt = EXCLUDED.password_salt,
+                password_hash = EXCLUDED.password_hash,
+                password_updated_at = now()
+            """);
+        command.Parameters.AddWithValue("salt", salt);
+        command.Parameters.AddWithValue("hash", hash);
         await command.ExecuteNonQueryAsync(cancellationToken);
 
-        var banner = $"""
-            <div class="banner">
-              <b>Enrollment code (shown once):</b>
-              <code class="code">{E(code)}</code>
-              <div class="muted">Expires {Fmt(expiresAt)} UTC. Store only on the target device; the server keeps just the hash.</div>
-            </div>
-            """;
-        return await RenderDashboardAsync(http, configuration, dataSource, banner, cancellationToken);
+        return Results.Redirect("/admin/ui/");
     }
 
     private static async Task<IResult> RevokeAsync(
@@ -265,7 +264,7 @@ public static class AdminUiEndpoints
         var csrf = AdminUiAuth.IssueCsrfToken(cookie, adminKey);
 
         var devices = await LoadDevicesAsync(dataSource, cancellationToken);
-        var codes = await LoadCodesAsync(dataSource, cancellationToken);
+        var passwordUpdatedAt = await LoadNetworkPasswordUpdatedAtAsync(dataSource, cancellationToken);
 
         var body = new StringBuilder();
         if (banner is not null)
@@ -321,23 +320,16 @@ public static class AdminUiEndpoints
         body.Append($"""
             </table>
 
-            <h2>Enrollment codes</h2>
-            <form method="post" action="/admin/ui/codes" class="inline">
+            <h2>Network password</h2>
+            <p class="muted">{(passwordUpdatedAt is null ? "Not configured — new devices cannot enroll yet." : $"Last changed {Fmt(passwordUpdatedAt)} UTC. Existing enrolled devices keep working when this password changes.")}</p>
+            <form method="post" action="/admin/ui/network-password" class="inline">
               <input type="hidden" name="csrf" value="{csrf}">
-              <label>Expires in <input type="number" name="expiresInMinutes" value="60" min="1" max="10080" size="6"> minutes</label>
-              <button type="submit">Create code</button>
+              <label>New password <input type="password" name="networkPassword" minlength="12" maxlength="256" required autocomplete="new-password"></label>
+              <label>Confirm <input type="password" name="confirmPassword" minlength="12" maxlength="256" required autocomplete="new-password"></label>
+              <button type="submit">Save network password</button>
             </form>
-            <table>
-              <tr><th>Created (UTC)</th><th>Expires (UTC)</th><th>State</th></tr>
-            """);
-        foreach (var code in codes)
-        {
-            var state = code.Consumed ? "consumed"
-                : code.ExpiresAt <= DateTimeOffset.UtcNow ? "expired" : "<span class=\"ok\">usable</span>";
-            body.Append($"<tr><td>{Fmt(code.CreatedAt)}</td><td>{Fmt(code.ExpiresAt)}</td><td>{state}</td></tr>");
-        }
-
-        body.Append("</table><form method=\"post\" action=\"/admin/ui/logout\" class=\"inline\"><input type=\"hidden\" name=\"csrf\" value=\"" + E(csrf) + "\"><button type=\"submit\">Sign out</button></form>");
+            <p class="muted">Used only to enroll new or reinstalled devices. Stored as a PBKDF2-SHA256 verifier; never displayed again.</p>
+            <form method="post" action="/admin/ui/logout" class="inline"><input type="hidden" name="csrf" value="{csrf}"><button type="submit">Sign out</button></form>
         return Page("CSL VPN — admin", body.ToString());
     }
 
@@ -368,34 +360,20 @@ public static class AdminUiEndpoints
         return devices;
     }
 
-    private static async Task<List<CodeRow>> LoadCodesAsync(NpgsqlDataSource dataSource, CancellationToken cancellationToken)
+    private static async Task<DateTimeOffset?> LoadNetworkPasswordUpdatedAtAsync(
+        NpgsqlDataSource dataSource, CancellationToken cancellationToken)
     {
-        var codes = new List<CodeRow>();
-        await using var command = dataSource.CreateCommand("""
-            SELECT created_at, expires_at, consumed_at IS NOT NULL
-            FROM enrollment_codes
-            ORDER BY created_at DESC
-            LIMIT 50
-            """);
-        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-        while (await reader.ReadAsync(cancellationToken))
-        {
-            codes.Add(new CodeRow(
-                reader.GetFieldValue<DateTimeOffset>(0),
-                reader.GetFieldValue<DateTimeOffset>(1),
-                reader.GetBoolean(2)));
-        }
-
-        return codes;
+        await using var command = dataSource.CreateCommand(
+            "SELECT password_updated_at FROM network_settings WHERE id = 1");
+        var value = await command.ExecuteScalarAsync(cancellationToken);
+        return value is DateTimeOffset updatedAt ? updatedAt : null;
     }
-
     // ---- rendering helpers ----
 
     private sealed record DeviceRow(
         Guid DeviceId, string DisplayName, DateTimeOffset EnrolledAt,
         DateTimeOffset? LastSeenAt, DateTimeOffset? RevokedAt, string? Address, bool SessionActive);
 
-    private sealed record CodeRow(DateTimeOffset CreatedAt, DateTimeOffset ExpiresAt, bool Consumed);
 
     private static string E(string? value) => WebUtility.HtmlEncode(value ?? string.Empty);
 
