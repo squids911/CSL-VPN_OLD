@@ -134,6 +134,7 @@ public sealed class AdminUiTests(ApiFixture fixture)
             {
                 Content = new FormUrlEncodedContent(new Dictionary<string, string> { ["key"] = "wrong" }),
             };
+            request.Headers.Add("X-Forwarded-For", partitionKey);
             using var response = await client.SendAsync(request);
             if (response.StatusCode == HttpStatusCode.TooManyRequests)
             {
