@@ -19,4 +19,17 @@ install -o root -g root -m 0644 "$REPO_ROOT/deploy/csl-vpn-server-update.timer" 
 install -o root -g root -m 0644 "$REPO_ROOT/deploy/csl-vpn-server-update.path" /etc/systemd/system/csl-vpn-server-update.path
 systemctl daemon-reload
 systemctl enable --now csl-vpn-server-update.timer csl-vpn-server-update.path
+
+# Recreate only the API with the new bind mount and update settings. Reuse the
+# already deployed PR-12 build-context override; PostgreSQL is not restarted.
+OVERRIDE="/tmp/csl-vpn-pr12-compose.yaml"
+if [[ -f "$OVERRIDE" ]]; then
+  docker compose --env-file "$DEPLOY_ROOT/deploy/.env" \
+    -f "$REPO_ROOT/deploy/compose.yaml" -f "$OVERRIDE" config -q
+  docker compose --env-file "$DEPLOY_ROOT/deploy/.env" \
+    -f "$REPO_ROOT/deploy/compose.yaml" -f "$OVERRIDE" up -d --no-deps api
+else
+  echo "WARNING: $OVERRIDE not found; restart only the API with the new compose file to mount $STATE_ROOT."
+fi
+
 echo "CSL VPN updater installed. Weekly schedule: Sunday 04:00 UTC."
