@@ -7,7 +7,8 @@ $out = Join-Path $PSScriptRoot 'out'
 $stage = Join-Path $out 'stage'
 $download = Join-Path $out 'download'
 $softEtherFile = 'softether-vpnclient-v4.44-9807-rtm-2025.04.16-windows-x86_x64-intel.exe'
-$softEtherUrl = 'https://jp.softether-download.com/files/softether/v4.44-9807-rtm-2025.04.16-tree/Windows/SoftEther_VPN_Client/' + $softEtherFile
+$softEtherUrl = 'https://github.com/SoftEtherVPN/SoftEtherVPN_Stable/releases/download/v4.44-9807-rtm/' + $softEtherFile
+$softEtherMirrorUrl = 'https://jp.softether-download.com/files/softether/v4.44-9807-rtm-2025.04.16-tree/Windows/SoftEther_VPN_Client/' + $softEtherFile
 $expectedSoftEtherSha256 = 'ab006331f1f646bc319585088239d55bc54ecde5c269009268e9598307da7a44'
 
 Remove-Item -Recurse -Force $out -ErrorAction SilentlyContinue
@@ -29,7 +30,13 @@ $trayArgs = @('publish', (Join-Path $repo 'src/CSL.Vpn.WindowsTray/CSL.Vpn.Windo
 if ($LASTEXITCODE -ne 0) { throw 'Windows Tray publish failed.' }
 
 $softEtherSetup = Join-Path $download $softEtherFile
-Invoke-WebRequest -Uri $softEtherUrl -OutFile $softEtherSetup -TimeoutSec 240
+try {
+    Invoke-WebRequest -Uri $softEtherUrl -OutFile $softEtherSetup -TimeoutSec 180
+} catch {
+    Remove-Item $softEtherSetup -Force -ErrorAction SilentlyContinue
+    Write-Warning "GitHub release download failed; trying the official SoftEther mirror. $($_.Exception.Message)"
+    Invoke-WebRequest -Uri $softEtherMirrorUrl -OutFile $softEtherSetup -TimeoutSec 180
+}
 if ((Get-Item $softEtherSetup).Length -ne 56249368) { throw 'SoftEther package size does not match the pinned 4.44 Build 9807 release.' }
 $downloadHash = (Get-FileHash $softEtherSetup -Algorithm SHA256).Hash.ToLowerInvariant()
 if ($downloadHash -ne $expectedSoftEtherSha256) { throw "SoftEther SHA-256 mismatch: $downloadHash" }

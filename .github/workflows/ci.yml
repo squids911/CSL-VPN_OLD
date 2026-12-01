@@ -1,8 +1,12 @@
 name: CI
 
+concurrency:
+  group: ci-${{ github.event.pull_request.head.ref || github.ref_name }}
+  cancel-in-progress: true
+
 on:
   push:
-    branches: [main, develop, 'feature/*', 'integration/*']
+    branches: [main, develop, 'feature/*']
   pull_request:
     branches: [main, develop]
   workflow_dispatch:
