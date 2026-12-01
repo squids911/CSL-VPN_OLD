@@ -36,9 +36,9 @@ jobs:
           $version = $env:GITHUB_REF_NAME -replace '^v', ''
           $setup = Get-Item "packaging/out/CSL-VPN-Setup-$version.exe"
           if ($setup.Length -lt 50MB) { throw 'Installer is unexpectedly small; SoftEther payload may be missing.' }
-          $line = Get-Content packaging/out/SHA256SUMS.txt | Where-Object { $_ -match "\\s$([regex]::Escape($setup.Name))$" } | Select-Object -First 1
+          $line = Get-Content packaging/out/SHA256SUMS.txt | Where-Object { $_ -match "\s$([regex]::Escape($setup.Name))$" } | Select-Object -First 1
           if (-not $line) { throw 'Installer checksum entry is missing.' }
-          $expected = ($line -split '\\s+')[0].ToLowerInvariant()
+          $expected = ($line -split '\s+')[0].ToLowerInvariant()
           $actual = (Get-FileHash $setup.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
           if ($expected -ne $actual) { throw "Installer SHA-256 mismatch. Expected $expected, got $actual." }
           Get-Content packaging/out/SHA256SUMS.txt
