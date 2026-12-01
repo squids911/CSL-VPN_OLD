@@ -16,6 +16,7 @@ internal sealed class TrayContext : ApplicationContext
     private readonly NotifyIcon _notifyIcon;
     private readonly ToolStripMenuItem _statusItem;
     private readonly ToolStripMenuItem _passwordItem;
+    private readonly ToolStripMenuItem _updateItem;
     private readonly System.Windows.Forms.Timer _timer;
     private bool _promptedForCurrentWait;
 
@@ -35,6 +36,8 @@ internal sealed class TrayContext : ApplicationContext
         menu.Items.Add(_statusItem);
         _passwordItem = new ToolStripMenuItem("Enter network password...", null, (_, _) => PromptForNetworkPassword());
         menu.Items.Add(_passwordItem);
+        _updateItem = new ToolStripMenuItem("Check for updates...", null, async (_, _) => await RequestUpdateCheckAsync());
+        menu.Items.Add(_updateItem);
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Exit", null, (_, _) => ExitThread());
 
@@ -58,6 +61,7 @@ internal sealed class TrayContext : ApplicationContext
         _statusItem.Text = text;
         _passwordItem.Enabled = status != "device_revoked";
         _notifyIcon.Text = text.Length > 63 ? text[..63] : text;
+        _updateItem.Text = ReadUpdateStatus();
 
         if (status != "waiting_for_network_password")
             _promptedForCurrentWait = false;
@@ -65,6 +69,60 @@ internal sealed class TrayContext : ApplicationContext
         {
             _promptedForCurrentWait = true;
             PromptForNetworkPassword();
+        }
+    }
+
+    private static string ReadUpdateStatus()
+    {
+        try
+        {
+            var path = Path.Combine(
+                Environment.GetEnvironmentVariable("CSLVPN_DATA_DIR") ?? @"C:\ProgramData\CSL VPN",
+                "updates", "status.json");
+            if (!File.Exists(path)) return "Check for updates...";
+            using var document = JsonDocument.Parse(File.ReadAllText(path));
+            var root = document.RootElement;
+            var status = root.TryGetProperty("status", out var statusElement)
+                ? statusElement.GetString()
+                : null;
+            var message = root.TryGetProperty("message", out var messageElement)
+                ? messageElement.GetString()
+                : null;
+            return status switch
+            {
+                "checking" => "Updates: checking...",
+                "downloading" => "Updates: downloading...",
+                "installing" => "Updates: installing...",
+                "current" => "Updates: up to date",
+                "error" => "Updates: check failed",
+                _ => "Check for updates...",
+            };
+        }
+        catch (Exception exception) when (exception is IOException or JsonException or UnauthorizedAccessException)
+        {
+            return "Check for updates...";
+        }
+    }
+
+    private static async Task RequestUpdateCheckAsync()
+    {
+        try
+        {
+            using var pipe = new NamedPipeClientStream(
+                ".", "CSL.Vpn.Updates", PipeDirection.Out, PipeOptions.Asynchronous);
+            await pipe.ConnectAsync(3000);
+            await using var writer = new StreamWriter(pipe, new UTF8Encoding(false), 1024, leaveOpen: true);
+            await writer.WriteLineAsync("check");
+            await writer.FlushAsync();
+            MessageBox.Show(
+                "The update check has been requested. The installer will run automatically if a newer verified release is available.",
+                "CSL VPN", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+        catch (Exception exception) when (exception is IOException or TimeoutException or UnauthorizedAccessException)
+        {
+            MessageBox.Show(
+                "The CSL VPN service is not ready to check for updates. Please try again shortly.",
+                "CSL VPN", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
     }
 
