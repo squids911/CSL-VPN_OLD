@@ -1,4 +1,5 @@
 using System.Reflection;
+using System.Text.RegularExpressions;
 using Npgsql;
 
 namespace CSL.Vpn.ControlPlane;
@@ -39,34 +40,62 @@ public static class MigrationRunner
             await command.ExecuteNonQueryAsync(cancellationToken);
         }
 
-        var applied = await LoadAppliedAsync(connection, cancellationToken);
-        if (applied.Count == 0)
+        await using (var lockCommand = new NpgsqlCommand(
+            "SELECT pg_advisory_lock(1936941426, 1)", connection))
         {
-            await ApplyBaselineIfLegacyAsync(connection, applied, logger, cancellationToken);
+            await lockCommand.ExecuteNonQueryAsync(cancellationToken);
         }
 
-        foreach (var (name, sql) in migrations)
+        try
         {
-            if (applied.Contains(name))
+            var applied = await LoadAppliedAsync(connection, cancellationToken);
+            if (applied.Count == 0)
             {
-                continue;
+                await ApplyBaselineIfLegacyAsync(connection, applied, logger, cancellationToken);
             }
 
-            logger.LogInformation("Applying database migration {Migration}.", name);
-            await using (var command = new NpgsqlCommand(sql, connection))
+            foreach (var (name, sql) in migrations)
             {
-                await command.ExecuteNonQueryAsync(cancellationToken);
-            }
+                if (applied.Contains(name))
+                {
+                    continue;
+                }
 
-            await using (var marker = new NpgsqlCommand(
-                "INSERT INTO schema_migrations (name) VALUES (@name)", connection))
-            {
-                marker.Parameters.AddWithValue("name", name);
-                await marker.ExecuteNonQueryAsync(cancellationToken);
-            }
+                logger.LogInformation("Applying database migration {Migration}.", name);
+                await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+                var executableSql = RemoveOuterTransactionStatements(sql);
+                await using (var command = new NpgsqlCommand(executableSql, connection, transaction))
+                {
+                    await command.ExecuteNonQueryAsync(cancellationToken);
+                }
 
-            logger.LogInformation("Migration {Migration} applied.", name);
+                await using (var marker = new NpgsqlCommand(
+                    "INSERT INTO schema_migrations (name) VALUES (@name)", connection, transaction))
+                {
+                    marker.Parameters.AddWithValue("name", name);
+                    await marker.ExecuteNonQueryAsync(cancellationToken);
+                }
+
+                await transaction.CommitAsync(cancellationToken);
+                applied.Add(name);
+                logger.LogInformation("Migration {Migration} applied.", name);
+            }
         }
+        finally
+        {
+            await using var unlockCommand = new NpgsqlCommand(
+                "SELECT pg_advisory_unlock(1936941426, 1)", connection);
+            await unlockCommand.ExecuteNonQueryAsync(CancellationToken.None);
+        }
+    }
+
+    private static string RemoveOuterTransactionStatements(string sql)
+    {
+        // Migration files retain BEGIN/COMMIT for PostgreSQL first-boot
+        // init scripts. The runtime runner owns the transaction so the schema
+        // change and schema_migrations marker commit together.
+        sql = Regex.Replace(sql, @"(?im)^\s*BEGIN\s*;\s*$", string.Empty);
+        return Regex.Replace(sql, @"(?im)^\s*COMMIT\s*;\s*$", string.Empty);
     }
 
     private static async Task<NpgsqlConnection> OpenWithRetryAsync(
