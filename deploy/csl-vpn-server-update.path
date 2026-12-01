@@ -1,0 +1,9 @@
+[Unit]
+Description=Run CSL VPN server updater when requested from the admin UI
+
+[Path]
+PathExists=/var/lib/csl-vpn-updater/request
+Unit=csl-vpn-server-update.service
+
+[Install]
+WantedBy=multi-user.target
