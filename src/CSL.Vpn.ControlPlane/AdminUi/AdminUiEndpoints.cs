@@ -265,6 +265,9 @@ public static class AdminUiEndpoints
 
         var devices = await LoadDevicesAsync(dataSource, cancellationToken);
         var passwordUpdatedAt = await LoadNetworkPasswordUpdatedAtAsync(dataSource, cancellationToken);
+        var passwordStatus = passwordUpdatedAt is null
+            ? "Not configured — new devices cannot enroll yet."
+            : "Last changed " + Fmt(passwordUpdatedAt) + " UTC. Existing enrolled devices keep working when this password changes.";
 
         var body = new StringBuilder();
         if (banner is not null)
@@ -321,7 +324,7 @@ public static class AdminUiEndpoints
             </table>
 
             <h2>Network password</h2>
-            <p class="muted">{(passwordUpdatedAt is null ? "Not configured — new devices cannot enroll yet." : $"Last changed {Fmt(passwordUpdatedAt)} UTC. Existing enrolled devices keep working when this password changes.")}</p>
+            <p class="muted">{passwordStatus}</p>
             <form method="post" action="/admin/ui/network-password" class="inline">
               <input type="hidden" name="csrf" value="{csrf}">
               <label>New password <input type="password" name="networkPassword" minlength="12" maxlength="256" required autocomplete="new-password"></label>
@@ -330,6 +333,7 @@ public static class AdminUiEndpoints
             </form>
             <p class="muted">Used only to enroll new or reinstalled devices. Stored as a PBKDF2-SHA256 verifier; never displayed again.</p>
             <form method="post" action="/admin/ui/logout" class="inline"><input type="hidden" name="csrf" value="{csrf}"><button type="submit">Sign out</button></form>
+            """);
         return Page("CSL VPN — admin", body.ToString());
     }
 
