@@ -111,10 +111,6 @@ var
 begin
   if CurStep = ssPostInstall then
   begin
-    CodeFile := ExpandConstant('{tmp}\cslvpn-enrollment-code.txt');
-    if Trim(EnrollmentPage.Values[0]) <> '' then
-      SaveStringToFile(CodeFile, Trim(EnrollmentPage.Values[0]), False);
-
     PowerShellExe := ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe');
     Parameters := '-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' +
       ExpandConstant('{app}\Install-CslVpn.ps1') + '"';
