@@ -106,6 +106,32 @@ public sealed class EnrollmentFlowTests(ApiFixture fixture)
     }
 
     [Fact]
+    public async Task Rotating_network_password_does_not_disconnect_existing_devices()
+    {
+        using var client = fixture.CreateClient();
+        const string firstPassword = "First-network-password-2026!";
+        const string secondPassword = "Second-network-password-2026!";
+        await SetNetworkPasswordAsync(firstPassword);
+
+        var existing = await PostAsync<EnrollResponse>(
+            client, "/enroll", new EnrollRequest(firstPassword, "password-rotation-existing", Guid.NewGuid()));
+
+        await SetNetworkPasswordAsync(secondPassword);
+
+        var heartbeat = await PostWithBearerAsync<HeartbeatResponse>(
+            client, "/session/heartbeat", existing.Credential);
+        Assert.Equal(existing.Address, heartbeat.Address);
+
+        using var oldPassword = await client.PostAsJsonAsync(
+            "/enroll", new EnrollRequest(firstPassword, "old-password-device", Guid.NewGuid()), JsonOptions);
+        Assert.Equal(HttpStatusCode.Forbidden, oldPassword.StatusCode);
+
+        var newDevice = await PostAsync<EnrollResponse>(
+            client, "/enroll", new EnrollRequest(secondPassword, "new-password-device", Guid.NewGuid()));
+        Assert.NotEqual(existing.Address, newDevice.Address);
+    }
+
+    [Fact]
     public async Task Reenroll_with_preserved_identity_keeps_address_and_rotates_credential()
     {
         using var client = fixture.CreateClient();
@@ -125,10 +151,12 @@ public sealed class EnrollmentFlowTests(ApiFixture fixture)
         Assert.Equal(HttpStatusCode.Unauthorized, oldCredential.StatusCode);
     }
 
-    private static async Task EnsureNetworkPasswordAsync()
+    private static Task EnsureNetworkPasswordAsync() => SetNetworkPasswordAsync(NetworkPassword);
+
+    private static async Task SetNetworkPasswordAsync(string password)
     {
         await using var dataSource = NpgsqlDataSource.Create(ApiFixture.ConnectionString);
-        var (salt, hash) = NetworkPasswordService.CreateVerifier(NetworkPassword);
+        var (salt, hash) = NetworkPasswordService.CreateVerifier(password);
         await using var command = dataSource.CreateCommand("""
             INSERT INTO network_settings (id, password_salt, password_hash)
             VALUES (1, @salt, @hash)
