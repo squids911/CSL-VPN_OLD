@@ -1,67 +1,97 @@
-# Architecture notes
+# CSL VPN architecture
 
-## Goals
+## Scope and principles
 
-CSL VPN is intended to provide centrally managed connectivity for Windows endpoints and remote sites while preserving existing physical LAN addressing.
+CSL VPN is a centrally managed VPN for Windows endpoints and remote sites. The first client release targets Windows 10/11 and Windows Server x64. The active implementation branch is `develop` (Go control plane + .NET 10 client); `main` is intentionally outside this workstream.
 
-## Logical components
+The control plane manages identity, address allocation, authorization, and provisioning. It is not itself a VPN tunnel. A session lease is not proof that Ethernet traffic is flowing.
+
+## Components
 
 ### Control plane
-- Management API: device enrollment, authentication, session leases, configuration delivery, and administrative operations.
-- PostgreSQL: persistent device records, site metadata, address assignments, certificates/credential metadata, and audit events.
-- IPAM: unique allocation from the VPN client pool, deterministic adapter MAC assignment, and transactional provisioning outbox for DHCP reservations and SoftEther accounts.
-- Administration UI: manage devices, sites, access policy, and operational state.
 
-### Client
-- Windows service starts independently of interactive logon and owns the VPN connection lifecycle.
-- Tray application displays state and exposes transport preference: automatic, UDP-only, or TCP-only.
-- Virtual Ethernet adapter provides the client-side Layer-2 interface.
-- Device identity must survive ordinary application upgrades and reinstalls when the identity store is preserved.
+- Go HTTP API for enrollment, device authentication, profiles, session leases, and provisioning jobs.
+- PostgreSQL for devices, site metadata, address assignments, session leases, audit events, provisioning outbox, and encrypted per-device VPN secrets.
+- IPAM assigns stable addresses from `10.255.0.0/22` and deterministic locally administered MAC addresses.
+- Device credentials are generated client-side; the server stores a SHA-256 hash.
+- Per-device SoftEther passwords are encrypted at rest with AES-256-GCM. The encryption key is supplied as `CSLVPN_SECRETS_KEY`.
+
+### VPN-host agent
+
+- Runs on the dedicated Linux VPN host.
+- Authenticates with a separate provisioner token and claims leased jobs over HTTPS.
+- DHCP worker manages a dedicated dnsmasq include file with validation and rollback.
+- SoftEther worker is opt-in and uses a fixed `vpncmd` path, a protected hub-admin password file, argv (not a shell), and stdin for account passwords.
+- DHCP reservation and SoftEther account jobs are independent prerequisites; device status becomes ready only when all required jobs complete successfully.
+
+### Windows client
+
+- **Service:** owns durable device identity, management credentials, VPN engine lifecycle, session leases, reconnect policy, and privileged adapter operations. It must start before interactive logon.
+- **Core:** shared API client, protocol/transport models, and identity helpers.
+- **Tray:** UI only. It communicates with Service over restricted local IPC; it must not store device or SoftEther secrets.
+- Current implementation has enrollment and profile validation in Service. The VPN engine lifecycle and Service/Tray IPC are not complete.
 
 ### Data plane
-- Carries Ethernet frames between authorized VPN participants.
-- UDP is preferred; TCP is a fallback. Both use port 28457 on their respective protocols.
-- Transport changes must not change the client's assigned VPN address.
-- A server-side lease prevents two simultaneous sessions from using one device registration.
 
-### Site connectivity
-- Each physical site is an isolated routing domain.
-- Overlapping physical prefixes cannot be transparently merged into one common L2 domain.
-- Remote access to a site with overlapping prefixes needs a site-qualified translated prefix, per-site NAT, or an equivalent explicit selection mechanism.
-- The final mechanism must be prototyped and documented before implementation is considered complete.
+- First engine target: SoftEther VPN Stable Edition 4.44 Build 9807.
+- Intended network interface: isolated Ethernet/L2 adapter.
+- Do not bridge the physical LAN, enable SecureNAT, or install a VPN default route.
+- The data plane must carry Ethernet frames only between authorized VPN participants and must contain broadcast/multicast traffic appropriately.
+- WireGuard is a future alternative engine. Native WireGuard uses UDP; TCP mode requires a separate wrapper around already-encrypted datagrams.
 
-## Enrollment and lifecycle
+## Addressing and site isolation
 
-1. Client creates or loads a persistent device identity.
-2. Client enrolls with the management API using an authenticated bootstrap flow.
-3. Server validates the unique device name and binds the registration to the device identity.
-4. IPAM assigns a stable VPN address.
-5. Client obtains its connection configuration and establishes a data-plane session.
-6. Heartbeats refresh the registration's last-seen timestamp.
-7. A registration offline for 14 days becomes eligible for expiration and address reclamation, subject to a safe cleanup policy.
+- Client pool: `10.255.0.0/22`; no VPN-provided default gateway.
+- Assigned device address and MAC remain stable while the registration is retained.
+- A registration offline for more than 14 days is eligible for expiry and address reclamation.
+- Physical sites with overlapping prefixes must not be merged into one shared L2 broadcast domain.
+- Site access needs an explicit site-aware routing/translation model (for example, site-qualified translated prefixes or per-site NAT) and must be validated before implementation is considered supported.
 
-## Server-side provisioning lifecycle
+## Enrollment and provisioning lifecycle
 
-- Enrollment atomically stores the device address/MAC and queues DHCP-reservation plus SoftEther-account jobs.
-- A dedicated provisioner credential is separate from device and administrator credentials.
-- The worker API leases jobs with `FOR UPDATE SKIP LOCKED`, a 60-second lease, and worker ownership checks on completion.
-- The device remains blocked until every required provisioning job is acknowledged successfully.
-- The worker API is only the control interface; the privileged VPN-host execution agent and secure SoftEther credential-delivery design are still required before production use.
+1. Service loads or creates a persistent device identity and client-generated credential.
+2. Service enrolls over HTTPS using a single-use token bound to the device name.
+3. Server validates the bootstrap token, fingerprint, and credential; allocates stable VPN IP/MAC; queues required provisioning jobs transactionally.
+4. VPN-host agent claims DHCP and (when enabled/configured) SoftEther jobs using a dedicated provisioner identity.
+5. The device remains pending until every required job is completed.
+6. Service retrieves the authenticated device profile and verifies device ID, IP, prefix, MAC, active state, and provisioning state.
+7. Once ready, Service may retrieve the per-device SoftEther credentials over HTTPS. Credentials must remain in protected service memory/storage and must never be logged or sent to Tray.
+8. Service creates a server session lease before/while bringing up the data plane; heartbeats renew it. Disconnect/shutdown releases it.
+9. A device offline for 14 days is expired according to server cleanup policy, with audit and IP reclamation.
 
-## Security principles
+## Session and engine state
 
-- Never distribute the server's Let's Encrypt private key to clients.
-- Prefer unique per-device credentials/certificates over a shared network password alone.
-- Encrypt and authenticate management and data-plane control traffic.
-- Store secrets using platform-appropriate protected storage.
-- Record enrollment, authentication, session conflicts, administrative changes, and expiration events.
-- Apply authorization at device and site boundaries; network reachability must not imply unrestricted access.
+The Service must distinguish at least:
+- `Unconfigured`: endpoint/bootstrap configuration absent.
+- `Enrolling`: first enrollment in progress.
+- `Provisioning`: server-side jobs pending/failed.
+- `Ready`: profile and credentials are available, no tunnel yet.
+- `Connecting`: engine startup in progress.
+- `Connected`: engine reports connected and local adapter state is verified.
+- `Reconnecting`: recoverable transport/network interruption.
+- `Disconnected`: intentionally disconnected.
+- `Error`: unrecoverable error requiring user/admin action.
 
-## Decisions still requiring validation
+The server session lease is a control-plane lock, not the source of truth for `Connected`; the Service must verify the engine and adapter state.
 
-- Viable, maintained Windows TAP-compatible adapter and driver strategy.
-- L2 encapsulation and bridging implementation, including broadcast/multicast containment.
-- UDP/TCP transport behavior, congestion handling, MTU, and reconnect semantics.
-- Safe site access model for overlapping address spaces.
-- Certificate issuance, rotation, revocation, and recovery workflow.
-- Threat model and security review before production deployment.
+## Security boundaries
+
+- Never distribute the server TLS private key.
+- Do not embed bootstrap tokens in shared installers.
+- Separate admin, provisioner, device, and SoftEther credentials.
+- Use HTTPS for control-plane and credential delivery.
+- Keep secrets out of logs, command-line arguments, Tray process memory, and repository files.
+- Restrict `vpncmd` to a fixed absolute path; validate all job fields before invoking it.
+- Store the SoftEther hub admin password in a root-owned file with restrictive permissions.
+- Apply device/site authorization independently of network reachability.
+- No production deployment until threat model, credential rotation/recovery, adapter security, and packet-flow tests are reviewed.
+
+## Open engineering decisions / validation
+
+- Windows virtual Ethernet adapter and driver strategy.
+- Exact SoftEther Windows client command/API invocation and unattended service lifecycle.
+- TCP/UDP listener mapping and packet-level transport behavior on pinned release.
+- Broadcast/multicast containment and L2 isolation model.
+- WireGuard TCP wrapper framing, congestion, MTU, and head-of-line behavior.
+- Site-aware access model for overlapping physical prefixes.
+- Credential rotation/recovery and administrative revocation semantics.
