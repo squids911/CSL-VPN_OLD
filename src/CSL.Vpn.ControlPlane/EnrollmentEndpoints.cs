@@ -57,10 +57,11 @@ public static class EnrollmentEndpoints
             // revocations are never eligible for automatic re-enrollment.
             var deviceId = request.DeviceId;
             var exists = false;
+            var effectiveDisplayName = displayName;
             DateTimeOffset? revokedAt = null;
             string? revocationReason = null;
             await using (var lookup = new NpgsqlCommand(
-                "SELECT revoked_at, revocation_reason FROM devices WHERE id = @id FOR UPDATE", connection, transaction))
+                "SELECT revoked_at, revocation_reason, display_name FROM devices WHERE id = @id FOR UPDATE", connection, transaction))
             {
                 lookup.Parameters.AddWithValue("id", deviceId);
                 await using var reader = await lookup.ExecuteReaderAsync(cancellationToken);
@@ -73,6 +74,7 @@ public static class EnrollmentEndpoints
                     revocationReason = await reader.IsDBNullAsync(1, cancellationToken)
                         ? null
                         : reader.GetString(1);
+                    effectiveDisplayName = reader.GetString(2);
                 }
             }
 
@@ -89,23 +91,20 @@ public static class EnrollmentEndpoints
 
                 await using var reactivate = new NpgsqlCommand("""
                     UPDATE devices
-                    SET display_name = @name,
-                        enrolled_at = now(),
+                    SET enrolled_at = now(),
                         last_seen_at = NULL,
                         revoked_at = NULL,
                         revocation_reason = NULL
                     WHERE id = @id
                     """, connection, transaction);
-                reactivate.Parameters.AddWithValue("name", displayName);
                 reactivate.Parameters.AddWithValue("id", deviceId);
                 await reactivate.ExecuteNonQueryAsync(cancellationToken);
             }
             else
             {
                 await using var rename = new NpgsqlCommand(
-                    "UPDATE devices SET display_name = @name, enrolled_at = now(), last_seen_at = now() WHERE id = @id",
+                    "UPDATE devices SET enrolled_at = now(), last_seen_at = now() WHERE id = @id",
                     connection, transaction);
-                rename.Parameters.AddWithValue("name", displayName);
                 rename.Parameters.AddWithValue("id", deviceId);
                 await rename.ExecuteNonQueryAsync(cancellationToken);
             }
@@ -133,7 +132,7 @@ public static class EnrollmentEndpoints
             }
 
             await transaction.CommitAsync(cancellationToken);
-            return Results.Ok(new EnrollResponse(deviceId, displayName, address, credential));
+            return Results.Ok(new EnrollResponse(deviceId, effectiveDisplayName, address, credential));
         }
         catch (PostgresException exception) when (exception.SqlState == PostgresErrorCodes.UniqueViolation)
         {
