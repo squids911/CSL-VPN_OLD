@@ -46,7 +46,7 @@ Remove-ServiceRegistration $serviceName
 
 # Replace an older SoftEther service registration with the bundled client.
 Remove-ServiceRegistration 'SEVPNCLIENT'
-$softEtherInstall = Start-Process -FilePath $vpnClientExe -ArgumentList '/install' -Wait -PassThru -WindowStyle Hidden
+$softEtherInstall = Start-Process -FilePath $vpnClientExe -ArgumentList '/install' -WorkingDirectory $softEtherDir -Wait -PassThru -WindowStyle Hidden
 $softEtherService = Get-Service -Name 'SEVPNCLIENT' -ErrorAction SilentlyContinue
 if (-not $softEtherService) {
     throw "SoftEther service installation failed (vpnclient_x64.exe exit $($softEtherInstall.ExitCode))."

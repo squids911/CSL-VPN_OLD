@@ -261,6 +261,7 @@ public sealed class SoftEtherTunnelManager(
         {
             StartInfo = new ProcessStartInfo(fileName, arguments)
             {
+                WorkingDirectory = Path.GetDirectoryName(fileName) ?? Environment.CurrentDirectory,
                 RedirectStandardInput = true,
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
