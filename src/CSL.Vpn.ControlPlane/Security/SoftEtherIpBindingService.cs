@@ -257,7 +257,7 @@ public sealed class SoftEtherIpBindingService(
         return result.Clone();
     }
 
-    internal static Dictionary<string, object?> BuildRule(
+    public static Dictionary<string, object?> BuildRule(
         string username, string note, bool discard, string sourceAddress, string sourceMask, uint priority) => new()
     {
         ["Note_utf"] = note,
