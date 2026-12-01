@@ -15,6 +15,7 @@ internal sealed class TrayContext : ApplicationContext
 
     private readonly NotifyIcon _notifyIcon;
     private readonly ToolStripMenuItem _statusItem;
+    private readonly ToolStripMenuItem _passwordItem;
     private readonly System.Windows.Forms.Timer _timer;
     private bool _promptedForCurrentWait;
 
@@ -24,7 +25,8 @@ internal sealed class TrayContext : ApplicationContext
 
         var menu = new ContextMenuStrip();
         menu.Items.Add(_statusItem);
-        menu.Items.Add("Enter network password...", null, (_, _) => PromptForNetworkPassword());
+        _passwordItem = new ToolStripMenuItem("Enter network password...", null, (_, _) => PromptForNetworkPassword());
+        menu.Items.Add(_passwordItem);
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Exit", null, (_, _) => ExitThread());
 
@@ -46,6 +48,7 @@ internal sealed class TrayContext : ApplicationContext
     {
         var (status, text) = ReadStatus();
         _statusItem.Text = text;
+        _passwordItem.Enabled = status != "device_revoked";
         _notifyIcon.Text = text.Length > 63 ? text[..63] : text;
 
         if (status != "waiting_for_network_password")

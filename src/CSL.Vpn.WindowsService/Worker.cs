@@ -16,6 +16,7 @@ public sealed class Worker(
     SoftEtherTunnelManager tunnel) : BackgroundService
 {
     private static readonly TimeSpan RetryDelay = TimeSpan.FromSeconds(15);
+    private bool _revocationCleanupDone;
 
     private string StateFile =>
         configuration["ControlPlane:StateFile"] ?? @"C:\ProgramData\CSL VPN\state.json";
@@ -57,11 +58,7 @@ public sealed class Worker(
         var deviceId = identity?.DeviceId ?? identityStore.LoadOrCreateDeviceId();
         if (identityStore.IsRevoked(deviceId))
         {
-            if (tunnel.Enabled)
-            {
-                await tunnel.DisconnectAsync(cancellationToken);
-            }
-
+            await DisconnectTunnelBestEffortAsync(cancellationToken);
             state.SetTunnel(tunnel.Enabled ? "down" : null);
             state.Update(
                 "device_revoked",
@@ -70,6 +67,8 @@ public sealed class Worker(
             PersistState();
             return false;
         }
+
+        _revocationCleanupDone = false;
 
         if (identity is null)
         {
@@ -103,9 +102,9 @@ public sealed class Worker(
             logger.LogWarning(
                 "The control plane rejected the device credential; marking device {DeviceId} as revoked.",
                 identity.DeviceId);
-            await tunnel.DisconnectAsync(cancellationToken);
-            state.SetTunnel(tunnel.Enabled ? "down" : null);
             identityStore.MarkRevoked(identity.DeviceId);
+            await DisconnectTunnelBestEffortAsync(cancellationToken);
+            state.SetTunnel(tunnel.Enabled ? "down" : null);
             state.Update(
                 "device_revoked",
                 message: "This device has been revoked. Contact the administrator.",
@@ -170,6 +169,27 @@ public sealed class Worker(
         PersistState();
         logger.LogWarning("Enrollment failed with result {Error}.", result.Error);
         return false;
+    }
+
+    private async Task DisconnectTunnelBestEffortAsync(CancellationToken cancellationToken)
+    {
+        if (!tunnel.Enabled || _revocationCleanupDone)
+        {
+            return;
+        }
+
+        try
+        {
+            await tunnel.DisconnectAsync(cancellationToken);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            logger.LogWarning(exception, "Could not disconnect the tunnel after device revocation.");
+        }
+        finally
+        {
+            _revocationCleanupDone = true;
+        }
     }
 
     private void PersistState()
