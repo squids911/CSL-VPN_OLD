@@ -54,8 +54,9 @@ public sealed class AddressPoolTests(ApiFixture fixture)
 }
 
 /// <summary>
-/// Untrusted X-Forwarded-For headers must not let clients select their own
-/// rate-limit partition. The test host is not configured as a trusted proxy.
+/// The forwarded value must be a valid IP and is used only when the direct
+/// peer matches the configured trusted proxy. The dedicated unit tests below
+/// verify that an untrusted peer cannot choose its rate-limit partition.
 /// </summary>
 [Collection(ApiCollection.Name)]
 public sealed class RateLimitingTests(ApiFixture fixture)
