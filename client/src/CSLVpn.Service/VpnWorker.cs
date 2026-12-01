@@ -56,27 +56,23 @@ public sealed class VpnWorker(ILogger<VpnWorker> logger, IConfiguration configur
                     identity.DeviceCredential,
                     stoppingToken);
 
-                if (!string.Equals(profile.Status, "active", StringComparison.OrdinalIgnoreCase))
-                    throw new InvalidOperationException("The CSL VPN device is not active on the management server.");
-
-                if (!string.Equals(profile.DeviceId, identity.ServerDeviceId, StringComparison.Ordinal) ||
-                    !string.Equals(profile.VpnIPv4, identity.VpnIPv4, StringComparison.Ordinal))
-                    throw new InvalidDataException("The management server device profile does not match the enrolled device identity.");
-
-                if (!string.Equals(profile.VpnPrefix, "10.255.0.0/22", StringComparison.Ordinal))
-                    throw new InvalidDataException($"Unexpected CSL VPN address pool: {profile.VpnPrefix}");
+                ValidateDeviceProfile(identity, profile);
 
                 if (!string.Equals(profile.ProvisioningStatus, "ready", StringComparison.OrdinalIgnoreCase))
                     throw new InvalidOperationException($"CSL VPN server provisioning is not ready: {profile.ProvisioningStatus}");
 
-                if (string.IsNullOrWhiteSpace(profile.VpnMac))
-                    throw new InvalidDataException("The management server did not assign a VPN adapter MAC address.");
+                var vpnCredentials = await api.GetSoftEtherCredentialsAsync(
+                    identity.DeviceCredential,
+                    stoppingToken);
+                ValidateSoftEtherCredentials(identity, vpnCredentials);
 
+                // Credentials are intentionally kept inside the service process.
+                // The next integration milestone passes them directly to the
+                // SoftEther engine adapter; they must never be logged or sent to Tray.
                 logger.LogInformation(
-                    "CSL VPN device profile validated; server ID {DeviceId}, assigned VPN IP {VpnIPv4} and MAC {VpnMac}",
+                    "CSL VPN management profile and per-device SoftEther credentials validated for {DeviceId}; assigned VPN IP {VpnIPv4}",
                     profile.DeviceId,
-                    profile.VpnIPv4,
-                    profile.VpnMac);
+                    profile.VpnIPv4);
                 return;
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
@@ -85,9 +81,38 @@ public sealed class VpnWorker(ILogger<VpnWorker> logger, IConfiguration configur
             }
             catch (Exception ex)
             {
-                logger.LogError(ex, "CSL VPN management enrollment failed; retrying in 60 seconds");
+                logger.LogError(ex, "CSL VPN management initialization failed; retrying in 60 seconds");
                 await Task.Delay(TimeSpan.FromSeconds(60), stoppingToken);
             }
         }
+    }
+
+    private static void ValidateDeviceProfile(DeviceIdentity identity, DeviceProfile profile)
+    {
+        if (!string.Equals(profile.Status, "active", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("The CSL VPN device is not active on the management server.");
+
+        if (!string.Equals(profile.DeviceId, identity.ServerDeviceId, StringComparison.Ordinal) ||
+            !string.Equals(profile.VpnIPv4, identity.VpnIPv4, StringComparison.Ordinal))
+            throw new InvalidDataException("The management server device profile does not match the enrolled device identity.");
+
+        if (!string.Equals(profile.VpnPrefix, "10.255.0.0/22", StringComparison.Ordinal))
+            throw new InvalidDataException($"Unexpected CSL VPN address pool: {profile.VpnPrefix}");
+
+        if (string.IsNullOrWhiteSpace(profile.VpnMac))
+            throw new InvalidDataException("The management server did not assign a VPN adapter MAC address.");
+    }
+
+    private static void ValidateSoftEtherCredentials(DeviceIdentity identity, SoftEtherCredentials credentials)
+    {
+        if (!string.Equals(credentials.DeviceId, identity.ServerDeviceId, StringComparison.Ordinal))
+            throw new InvalidDataException("The SoftEther credentials belong to a different device.");
+
+        if (!string.Equals(credentials.AuthType, "password", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException($"Unsupported SoftEther authentication type: {credentials.AuthType}");
+
+        if (!System.Text.RegularExpressions.Regex.IsMatch(credentials.Username, @"^dev-[0-9a-f]{20}$") ||
+            !System.Text.RegularExpressions.Regex.IsMatch(credentials.Password, @"^[0-9a-f]{48}$"))
+            throw new InvalidDataException("The management server returned malformed SoftEther credentials.");
     }
 }
