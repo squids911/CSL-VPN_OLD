@@ -117,14 +117,13 @@ public sealed class ClientUpdateService(
         {
             WriteStatus("checking", "Checking GitHub Releases...");
             Directory.CreateDirectory(Path.GetDirectoryName(LastCheckPath)!);
-            File.WriteAllText(LastCheckPath, DateTimeOffset.UtcNow.ToString("O"));
-
             var http = httpClientFactory.CreateClient("github-updates");
             using var releaseResponse = await http.GetAsync(
                 $"https://api.github.com/repos/{Repository}/releases/latest",
                 HttpCompletionOption.ResponseHeadersRead, cancellationToken);
             if (releaseResponse.StatusCode == System.Net.HttpStatusCode.NotFound)
             {
+                File.WriteAllText(LastCheckPath, DateTimeOffset.UtcNow.ToString("O"));
                 WriteStatus("current", "No stable GitHub Release has been published yet.");
                 return;
             }
@@ -133,6 +132,7 @@ public sealed class ClientUpdateService(
             using var release = await JsonDocument.ParseAsync(
                 await releaseResponse.Content.ReadAsStreamAsync(cancellationToken), cancellationToken: cancellationToken);
             var root = release.RootElement;
+            File.WriteAllText(LastCheckPath, DateTimeOffset.UtcNow.ToString("O"));
             var tag = root.GetProperty("tag_name").GetString() ?? string.Empty;
             var releaseVersion = tag.TrimStart('v', 'V');
             var currentVersion = File.Exists(CurrentVersionPath)
