@@ -40,3 +40,8 @@ CI runs shared/control-plane/Windows service tests, API integration tests agains
 ## Production validation boundary
 
 CI success verifies compilation, automated tests, and installer packaging. It does not prove a successful live VPN connection. A clean Windows VM install/upgrade/uninstall test, real SoftEther connection, no-default-gateway check, reconnect/reboot test, and two-client L2 traffic test are still required before production rollout. The installer is not yet signed with a CSL code-signing certificate.
+
+
+## Updates
+
+See [GitHub-based updates](docs/github-updates.md) for weekly automatic updates and manual update actions in the server admin UI and Windows tray.
