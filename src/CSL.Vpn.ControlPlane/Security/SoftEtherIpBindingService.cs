@@ -1,0 +1,273 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using Npgsql;
+
+namespace CSL.Vpn.ControlPlane.Security;
+
+/// <summary>
+/// Reconciles each device's GUID username to its one reserved IPv4 address
+/// using SoftEther's Virtual Hub Access List JSON-RPC API. A per-user allow
+/// rule for the assigned /32 precedes a per-user deny-all rule. The hub's
+/// ApplyIPv4AccessListOnArpPacket option makes the same policy cover ARP.
+/// </summary>
+public sealed class SoftEtherIpBindingService(
+    IConfiguration configuration,
+    NpgsqlDataSource dataSource,
+    IHttpClientFactory httpClientFactory,
+    ILogger<SoftEtherIpBindingService> logger) : BackgroundService
+{
+    private const string RulePrefix = "CSL-IP-BINDING:v1:";
+    private const string ArpOptionName = "ApplyIPv4AccessListOnArpPacket";
+    private readonly bool _enabled = configuration.GetValue("SoftEther:Enabled", false);
+    private readonly string _apiUrl = configuration["SoftEther:ApiUrl"] ?? "";
+    private readonly string _hubName = configuration["SoftEther:HubName"] ?? "CSL";
+    private readonly string _adminPassword = configuration["SoftEther:AdminPassword"] ?? "";
+
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        if (!_enabled)
+        {
+            logger.LogInformation("SoftEther per-device IP binding is disabled.");
+            return;
+        }
+
+        if (!Uri.TryCreate(_apiUrl, UriKind.Absolute, out var uri) ||
+            uri.Scheme != Uri.UriSchemeHttps ||
+            !uri.AbsolutePath.EndsWith("/api/", StringComparison.Ordinal) ||
+            string.IsNullOrWhiteSpace(_hubName) ||
+            string.IsNullOrEmpty(_adminPassword))
+        {
+            throw new InvalidOperationException(
+                "SoftEther IP binding requires an HTTPS /api/ URL, HubName and AdminPassword.");
+        }
+
+        // Fail closed after every API restart until the current hub policy has
+        // been read back and reconciled successfully.
+        await using (var reset = dataSource.CreateCommand(
+            "UPDATE devices SET vpn_policy_synced_at = NULL WHERE revoked_at IS NULL"))
+        {
+            await reset.ExecuteNonQueryAsync(stoppingToken);
+        }
+
+        while (!stoppingToken.IsCancellationRequested)
+        {
+            try
+            {
+                await ReconcileAsync(stoppingToken);
+            }
+            catch (Exception exception) when (exception is not OperationCanceledException)
+            {
+                logger.LogError(exception, "SoftEther IP-binding reconciliation failed; RADIUS remains fail-closed for unsynchronized devices.");
+            }
+
+            await Task.Delay(TimeSpan.FromSeconds(15), stoppingToken);
+        }
+    }
+
+    private async Task ReconcileAsync(CancellationToken cancellationToken)
+    {
+        using var client = httpClientFactory.CreateClient(nameof(SoftEtherIpBindingService));
+        client.Timeout = TimeSpan.FromSeconds(10);
+
+        await EnsureArpFilteringAsync(client, cancellationToken);
+        var devices = await LoadReservedDevicesAsync(cancellationToken);
+        var currentRules = await LoadAccessRulesAsync(client, cancellationToken);
+        var managed = currentRules.Where(rule => rule.Note_utf.StartsWith(RulePrefix, StringComparison.Ordinal)).ToList();
+        var existingNotes = managed.Select(rule => rule.Note_utf).ToHashSet(StringComparer.Ordinal);
+        var desiredNotes = new HashSet<string>(StringComparer.Ordinal);
+
+        // Add the deny rule first for a new identity. The allow /32 has a
+        // numerically smaller priority and therefore wins only for that IP.
+        foreach (var device in devices)
+        {
+            var username = device.DeviceId.ToString("D");
+            var denyNote = $"{RulePrefix}{username}:deny";
+            var allowNote = $"{RulePrefix}{username}:allow:{device.Address}";
+            desiredNotes.Add(denyNote);
+            desiredNotes.Add(allowNote);
+
+            if (!existingNotes.Contains(denyNote))
+            {
+                await AddAccessRuleAsync(client, BuildRule(username, denyNote, discard: true,
+                    sourceAddress: "0.0.0.0", sourceMask: "0.0.0.0", priority: 2), cancellationToken);
+            }
+
+            if (!existingNotes.Contains(allowNote))
+            {
+                await AddAccessRuleAsync(client, BuildRule(username, allowNote, discard: false,
+                    sourceAddress: device.Address, sourceMask: "255.255.255.255", priority: 1), cancellationToken);
+            }
+        }
+
+        // Remove stale allow rules (e.g. after address reassignment) and
+        // policies for revoked devices. Never touch rules not owned by us.
+        var refreshedRules = await LoadAccessRulesAsync(client, cancellationToken);
+        foreach (var stale in refreshedRules.Where(rule =>
+                     rule.Note_utf.StartsWith(RulePrefix, StringComparison.Ordinal) &&
+                     !desiredNotes.Contains(rule.Note_utf)))
+        {
+            await DeleteAccessRuleAsync(client, stale.Id_u32, cancellationToken);
+        }
+
+        await using (var clearUnassigned = dataSource.CreateCommand("""
+            UPDATE devices
+            SET vpn_policy_synced_at = NULL
+            WHERE revoked_at IS NULL
+              AND NOT EXISTS (SELECT 1 FROM address_pool a WHERE a.reserved_by = devices.id)
+            """))
+        {
+            await clearUnassigned.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        foreach (var device in devices)
+        {
+            await using var mark = dataSource.CreateCommand("""
+                UPDATE devices
+                SET vpn_policy_synced_at = now()
+                WHERE id = @id AND revoked_at IS NULL
+                  AND EXISTS (
+                      SELECT 1 FROM address_pool
+                      WHERE reserved_by = @id AND host(address) = @address)
+                """);
+            mark.Parameters.AddWithValue("id", device.DeviceId);
+            mark.Parameters.AddWithValue("address", device.Address);
+            await mark.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        logger.LogInformation("SoftEther IP binding reconciled for {DeviceCount} active devices.", devices.Count);
+    }
+
+    private async Task EnsureArpFilteringAsync(HttpClient client, CancellationToken cancellationToken)
+    {
+        var result = await CallAsync(client, "GetHubAdminOptions",
+            new { HubName_str = _hubName, AdminOptionList = Array.Empty<object>() }, cancellationToken);
+        var options = result.GetProperty("AdminOptionList").EnumerateArray()
+            .Select(item => new Dictionary<string, object?>
+            {
+                ["Name_str"] = item.GetProperty("Name_str").GetString() ?? "",
+                ["Value_u32"] = item.GetProperty("Value_u32").GetUInt32(),
+                ["Descrption_utf"] = item.TryGetProperty("Descrption_utf", out var description)
+                    ? description.GetString() ?? "" : ""
+            }).ToList();
+
+        var arpOption = options.FirstOrDefault(option =>
+            string.Equals((string?)option["Name_str"], ArpOptionName, StringComparison.Ordinal));
+        if (arpOption is null)
+        {
+            options.Add(new Dictionary<string, object?>
+            {
+                ["Name_str"] = ArpOptionName,
+                ["Value_u32"] = 1,
+                ["Descrption_utf"] = "Apply IPv4 Access List rules to ARP packets"
+            });
+        }
+        else
+        {
+            arpOption["Value_u32"] = 1;
+        }
+
+        await CallAsync(client, "SetHubAdminOptions",
+            new { HubName_str = _hubName, AdminOptionList = options }, cancellationToken);
+    }
+
+    private async Task<List<DeviceAddress>> LoadReservedDevicesAsync(CancellationToken cancellationToken)
+    {
+        var devices = new List<DeviceAddress>();
+        await using var command = dataSource.CreateCommand("""
+            SELECT d.id, host(a.address)
+            FROM devices d
+            JOIN address_pool a ON a.reserved_by = d.id
+            WHERE d.revoked_at IS NULL
+            ORDER BY d.id
+            """);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            devices.Add(new DeviceAddress(reader.GetGuid(0), reader.GetString(1)));
+        }
+
+        return devices;
+    }
+
+    private async Task<List<AccessRule>> LoadAccessRulesAsync(HttpClient client, CancellationToken cancellationToken)
+    {
+        var result = await CallAsync(client, "EnumAccess",
+            new { HubName_str = _hubName, AccessList = Array.Empty<object>() }, cancellationToken);
+        if (!result.TryGetProperty("AccessList", out var list) || list.ValueKind != JsonValueKind.Array)
+        {
+            throw new InvalidOperationException("SoftEther EnumAccess returned no AccessList array.");
+        }
+
+        return JsonSerializer.Deserialize<List<AccessRule>>(list.GetRawText()) ?? [];
+    }
+
+    private async Task AddAccessRuleAsync(
+        HttpClient client, Dictionary<string, object?> rule, CancellationToken cancellationToken)
+    {
+        await CallAsync(client, "AddAccess",
+            new { HubName_str = _hubName, AccessListSingle = new[] { rule } }, cancellationToken);
+    }
+
+    private async Task DeleteAccessRuleAsync(HttpClient client, uint id, CancellationToken cancellationToken)
+    {
+        await CallAsync(client, "DeleteAccess",
+            new { HubName_str = _hubName, Id_u32 = id }, cancellationToken);
+    }
+
+    private async Task<JsonElement> CallAsync(
+        HttpClient client, string method, object parameters, CancellationToken cancellationToken)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, _apiUrl);
+        request.Headers.Add("X-VPNADMIN-HUBNAME", _hubName);
+        request.Headers.Add("X-VPNADMIN-PASSWORD", _adminPassword);
+        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+        request.Content = new StringContent(JsonSerializer.Serialize(new
+        {
+            jsonrpc = "2.0",
+            id = Guid.NewGuid().ToString("N"),
+            method,
+            @params = parameters
+        }), Encoding.UTF8, "application/json");
+
+        using var response = await client.SendAsync(request, cancellationToken);
+        response.EnsureSuccessStatusCode();
+        using var document = await JsonDocument.ParseAsync(
+            await response.Content.ReadAsStreamAsync(cancellationToken), cancellationToken: cancellationToken);
+        if (document.RootElement.TryGetProperty("error", out var error) && error.ValueKind != JsonValueKind.Null)
+        {
+            throw new InvalidOperationException($"SoftEther JSON-RPC {method} failed: {error.GetRawText()}");
+        }
+
+        if (!document.RootElement.TryGetProperty("result", out var result))
+        {
+            throw new InvalidOperationException($"SoftEther JSON-RPC {method} returned no result.");
+        }
+
+        return result.Clone();
+    }
+
+    internal static Dictionary<string, object?> BuildRule(
+        string username, string note, bool discard, string sourceAddress, string sourceMask, uint priority) => new()
+    {
+        ["Note_utf"] = note,
+        ["Active_bool"] = true,
+        ["Priority_u32"] = priority,
+        ["Discard_bool"] = discard,
+        ["IsIPv6_bool"] = false,
+        ["SrcIpAddress_ip"] = sourceAddress,
+        ["SrcSubnetMask_ip"] = sourceMask,
+        ["SrcUsername_str"] = username,
+        ["Protocol_u32"] = 0,
+    };
+
+    private sealed record DeviceAddress(Guid DeviceId, string Address);
+
+    private sealed class AccessRule
+    {
+        [JsonPropertyName("Id_u32")] public uint Id_u32 { get; set; }
+        [JsonPropertyName("Note_utf")] public string Note_utf { get; set; } = "";
+    }
+}
