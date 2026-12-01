@@ -76,6 +76,14 @@ public sealed class SoftEtherIpBindingService(
         var devices = await LoadReservedDevicesAsync(cancellationToken);
         var currentRules = await LoadAccessRulesAsync(client, cancellationToken);
         var managed = currentRules.Where(rule => rule.Note_utf.StartsWith(RulePrefix, StringComparison.Ordinal)).ToList();
+        if (currentRules.Any(rule =>
+                !rule.Note_utf.StartsWith(RulePrefix, StringComparison.Ordinal) &&
+                rule.Priority_u32 is 1 or 2))
+        {
+            throw new InvalidOperationException(
+                "SoftEther Access List priorities 1 and 2 are reserved for CSL device IP binding; move conflicting administrator rules to priority 3 or higher.");
+        }
+
         var existingNotes = managed.Select(rule => rule.Note_utf).ToHashSet(StringComparer.Ordinal);
         var desiredNotes = new HashSet<string>(StringComparer.Ordinal);
 
@@ -269,5 +277,6 @@ public sealed class SoftEtherIpBindingService(
     {
         [JsonPropertyName("Id_u32")] public uint Id_u32 { get; set; }
         [JsonPropertyName("Note_utf")] public string Note_utf { get; set; } = "";
+        [JsonPropertyName("Priority_u32")] public uint Priority_u32 { get; set; }
     }
 }
