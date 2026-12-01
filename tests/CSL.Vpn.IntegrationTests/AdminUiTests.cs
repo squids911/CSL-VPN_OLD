@@ -121,11 +121,11 @@ public sealed class AdminUiTests(ApiFixture fixture)
     [Fact]
     public async Task Login_is_rate_limited()
     {
-        using var isolatedFactory = fixture.WithWebHostBuilder(_ => { });
-        using var client = isolatedFactory.CreateClient(new WebApplicationFactoryClientOptions
+        using var client = fixture.CreateClient(new WebApplicationFactoryClientOptions
         {
             AllowAutoRedirect = false,
         });
+        var partitionKey = $"198.51.100.{Random.Shared.Next(1, 255)}";
 
         var tooMany = 0;
         for (var attempt = 0; attempt < 11; attempt++)
