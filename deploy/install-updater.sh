@@ -7,9 +7,9 @@ install -d -o 1654 -g 1654 -m 0770 "$STATE_ROOT"
 if [[ ! -f "$STATE_ROOT/current-tag" ]]; then
   baseline_tag="$(curl -fsSL --retry 2 -H 'Accept: application/vnd.github+json' -H 'User-Agent: CSL-VPN-Updater-Installer' "https://api.github.com/repos/squids911/CSL-VPN/releases/latest" 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin).get("tag_name",""))' 2>/dev/null || true)"
   if [[ "$baseline_tag" =~ ^v?[0-9][A-Za-z0-9._-]{0,63}$ ]]; then
-    printf '%s\\n' "$baseline_tag" >"$STATE_ROOT/current-tag"
+    printf '%s\n' "$baseline_tag" >"$STATE_ROOT/current-tag"
   else
-    printf 'baseline-before-first-release\\n' >"$STATE_ROOT/current-tag"
+    printf 'baseline-before-first-release\n' >"$STATE_ROOT/current-tag"
   fi
   chmod 0644 "$STATE_ROOT/current-tag"
 fi
