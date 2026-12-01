@@ -1,0 +1,148 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+REPOSITORY="squids911/CSL-VPN"
+DEPLOY_ROOT="/opt/csl-vpn"
+SOURCE_ROOT="/opt/csl-vpn-integration-c2979c5"
+RELEASE_ROOT="/opt/csl-vpn-releases"
+STATE_ROOT="/var/lib/csl-vpn-updater"
+BACKUP_ROOT="/var/backups/csl-vpn"
+ENV_FILE="$DEPLOY_ROOT/deploy/.env"
+COMPOSE_FILE="$SOURCE_ROOT/deploy/compose.yaml"
+OVERRIDE_FILE="$STATE_ROOT/compose.override.yaml"
+API_URL="http://10.254.100.252:8088/health/ready"
+DB_CONTAINER="deploy-db-1"
+API_CONTAINER="deploy-api-1"
+LOCK_FILE="/run/lock/csl-vpn-server-update.lock"
+
+mkdir -p "$STATE_ROOT" "$RELEASE_ROOT" "$BACKUP_ROOT" /run/lock
+exec 9>"$LOCK_FILE"
+flock -n 9 || exit 0
+
+write_status() {
+  local status="$1" message="$2"
+  STATUS="$status" MESSAGE="$message" python3 - "$STATE_ROOT/status.json" <<'PY'
+import json, os, sys, datetime
+path=sys.argv[1]
+payload={"status":os.environ["STATUS"],"message":os.environ["MESSAGE"],
+         "updatedAtUtc":datetime.datetime.now(datetime.timezone.utc).isoformat()}
+tmp=path+".tmp"
+with open(tmp,"w",encoding="utf-8") as f: json.dump(payload,f)
+os.chmod(tmp,0o644)
+os.replace(tmp,path)
+PY
+}
+
+REQUEST_REASON="weekly"
+if [[ -f "$STATE_ROOT/request" ]]; then
+  REQUEST_REASON="manual"
+  rm -f "$STATE_ROOT/request"
+fi
+
+for required in "$ENV_FILE" "$COMPOSE_FILE"; do
+  if [[ ! -f "$required" ]]; then
+    write_status "error" "Required deployment file is missing: $required"
+    exit 1
+  fi
+done
+
+write_status "checking" "Checking the latest stable GitHub Release ($REQUEST_REASON)..."
+release_json="$(curl -fsSL --retry 3 --retry-delay 2 -H 'Accept: application/vnd.github+json' -H 'User-Agent: CSL-VPN-Server-Updater' "https://api.github.com/repos/$REPOSITORY/releases/latest")"
+tag="$(python3 -c 'import json,sys; print(json.load(sys.stdin).get("tag_name",""))' <<<"$release_json")"
+if [[ ! "$tag" =~ ^v?[0-9][A-Za-z0-9._-]{0,63}$ ]]; then
+  write_status "error" "GitHub did not return a valid stable release tag."
+  exit 1
+fi
+
+current_tag=""
+[[ -f "$STATE_ROOT/current-tag" ]] && current_tag="$(cat "$STATE_ROOT/current-tag")"
+if [[ "$tag" == "$current_tag" ]]; then
+  write_status "current" "Server is already running release $tag."
+  exit 0
+fi
+
+version="${tag#v}"
+image_tag="deploy-api:$version"
+source_dir="$RELEASE_ROOT/$tag"
+archive="$RELEASE_ROOT/$tag.tar.gz"
+if [[ ! -d "$source_dir" ]]; then
+  write_status "downloading" "Downloading server source for $tag..."
+  curl -fsSL --retry 3 --retry-delay 2 "https://api.github.com/repos/$REPOSITORY/tarball/$tag" -o "$archive"
+  mkdir -p "$source_dir"
+  tar -xzf "$archive" --strip-components=1 -C "$source_dir"
+  rm -f "$archive"
+fi
+
+cat >"$OVERRIDE_FILE" <<YAML
+services:
+  api:
+    image: "$image_tag"
+    build:
+      context: "$source_dir"
+      dockerfile: src/CSL.Vpn.ControlPlane/Dockerfile
+YAML
+
+dc() {
+  docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" -f "$OVERRIDE_FILE" "$@"
+}
+dc config -q
+
+write_status "backing_up" "Creating a PostgreSQL backup before deploying $tag..."
+timestamp="$(date -u +%Y%m%dT%H%M%SZ)"
+backup="$BACKUP_ROOT/pre-update-$timestamp.dump"
+docker exec "$DB_CONTAINER" sh -lc 'pg_dump -Fc -U "$POSTGRES_USER" -d "$POSTGRES_DB"' >"$backup"
+chmod 600 "$backup"
+if [[ ! -s "$backup" ]]; then
+  write_status "error" "Database backup is empty; update was cancelled."
+  exit 1
+fi
+
+old_image="$(docker inspect "$API_CONTAINER" --format '{{.Config.Image}}')"
+write_status "updating" "Building $tag and restarting only the API container..."
+if ! dc build api || ! dc up -d --no-deps --force-recreate --no-build api; then
+  write_status "rollback" "Deployment command failed; restoring the previous API image and database."
+  dc stop api || true
+  docker exec "$DB_CONTAINER" psql -U cslvpn -d postgres -v ON_ERROR_STOP=1 -c 'DROP DATABASE IF EXISTS cslvpn WITH (FORCE)' || true
+  docker exec "$DB_CONTAINER" psql -U cslvpn -d postgres -v ON_ERROR_STOP=1 -c 'CREATE DATABASE cslvpn OWNER cslvpn'
+  docker exec -i "$DB_CONTAINER" pg_restore -U cslvpn -d cslvpn --no-owner <"$backup"
+  if [[ -n "$old_image" ]]; then
+    cat >"$OVERRIDE_FILE" <<YAML
+services:
+  api:
+    image: "$old_image"
+    build: null
+YAML
+    dc up -d --no-deps --no-build api || true
+  fi
+  write_status "error" "Update failed. Database backup restored; previous API image was restarted."
+  exit 1
+fi
+
+ready=0
+for _ in $(seq 1 45); do
+  if curl -fsS "$API_URL" >/dev/null; then ready=1; break; fi
+  sleep 2
+done
+if [[ "$ready" -ne 1 ]]; then
+  write_status "rollback" "The new API did not become ready; restoring the previous version."
+  dc stop api || true
+  docker exec "$DB_CONTAINER" psql -U cslvpn -d postgres -v ON_ERROR_STOP=1 -c 'DROP DATABASE IF EXISTS cslvpn WITH (FORCE)'
+  docker exec "$DB_CONTAINER" psql -U cslvpn -d postgres -v ON_ERROR_STOP=1 -c 'CREATE DATABASE cslvpn OWNER cslvpn'
+  docker exec -i "$DB_CONTAINER" pg_restore -U cslvpn -d cslvpn --no-owner <"$backup"
+  if [[ -n "$old_image" ]]; then
+    cat >"$OVERRIDE_FILE" <<YAML
+services:
+  api:
+    image: "$old_image"
+    build: null
+YAML
+    dc up -d --no-deps --no-build api || true
+  fi
+  write_status "error" "Health check failed. Database backup restored and previous API image restarted."
+  exit 1
+fi
+
+printf '%s\n' "$tag" >"$STATE_ROOT/current-tag"
+printf '%s\n' "$image_tag" >"$STATE_ROOT/current-image"
+chmod 644 "$STATE_ROOT/current-tag" "$STATE_ROOT/current-image"
+write_status "success" "Server updated successfully to $tag. Database backup: $backup"
