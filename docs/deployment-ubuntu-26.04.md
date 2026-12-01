@@ -199,3 +199,62 @@ addresses; otherwise LAN-bound traffic can be masqueraded too.
       proxy_set_header X-Forwarded-Proto $scheme;
   }
   ```
+
+
+## Per-device static IPv4 binding (SoftEther Access List)
+
+The control plane can enforce a permanent per-device source IPv4 binding in
+Virtual Hub `CSL`. The RADIUS User-Name is the device GUID, so SoftEther's
+Access List can scope packet rules to that authenticated session:
+
+- `PASS`, priority `1`, `SRCUSERNAME=<device-guid>`,
+  `SRCIP=<reserved-address>/32`.
+- `DISCARD`, priority `2`, `SRCUSERNAME=<device-guid>`,
+  `SRCIP=0.0.0.0/0`.
+
+SoftEther evaluates the lower numeric priority first. The exact /32 is thus
+permitted, and every other IPv4 source address for that GUID is discarded.
+The reconciler owns only rules whose note starts with
+`CSL-IP-BINDING:v1:`; unrelated administrator rules are preserved. It
+rejects priority collisions with non-managed rules at priorities 1 or 2.
+
+The reconciler uses SoftEther's HTTPS JSON-RPC endpoint at `/api/`, not
+vpncmd or a shell command. It also sets the Virtual Hub admin option
+`ApplyIPv4AccessListOnArpPacket=1`, so the IPv4 source policy is applied to
+ARP sender addresses as well. This is required to stop a client from claiming
+another device's address using ARP.
+
+### Enablement
+
+1. Confirm that the SoftEther management JSON-RPC API is reachable from the
+   API container at `https://10.254.100.252:443/api/`.
+2. Ensure the SoftEther server certificate is trusted by the API container.
+   Do not disable TLS certificate validation or use a permissive callback.
+3. Set the Virtual Hub administrator password and place it in the root-only
+   `deploy/.env` file as `SOFTETHER_ADMIN_PASSWORD`.
+4. Set `SOFTETHER_IP_BINDING_ENABLED=true` in `deploy/.env`.
+5. Recreate the API container. On startup the service clears each active
+   device's policy-ready marker, enables ARP filtering, reconciles the
+   per-GUID rules, then marks devices ready. RADIUS rejects logins for
+   devices whose current IP policy has not been successfully synchronized.
+
+The reconciler checks every 15 seconds. It adds the deny rule before the
+allow rule for new devices, replaces obsolete address rules, and removes
+managed rules for revoked or no-longer-reserved devices. It never uses the
+RADIUS or SoftEther administrator password in a process command line.
+
+There are two Access List entries per enrolled device (up to 2,044 entries
+for the 1,022-address pool), below SoftEther's 4,096-entry limit. If the hub
+already contains non-managed rules at priorities 1 or 2, reconciliation
+fails closed until those rules are reviewed and moved to a lower precedence
+(i.e. larger numeric priority). Do not bulk-replace the hub's Access List.
+
+### Verification still required on the live server
+
+After enabling, verify via SoftEther's `EnumAccess` API that every active
+GUID has exactly one allow /32 and one deny-all rule, and that
+`ApplyIPv4AccessListOnArpPacket` is enabled. Then test with two real VPN
+clients: the assigned address must work, a different unused pool address must
+be dropped, and an ARP claim for the other client's address must not pass.
+The repository changes do not apply settings to the live VPN server until
+the feature is enabled and the API container is redeployed.
