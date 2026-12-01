@@ -86,6 +86,8 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
+      - name: Validate server updater shell scripts
+        run: bash -n deploy/update-server.sh deploy/install-updater.sh
       - name: Integration tests (API + real PostgreSQL)
         run: dotnet test tests/CSL.Vpn.IntegrationTests/CSL.Vpn.IntegrationTests.csproj --configuration Release
         env:
