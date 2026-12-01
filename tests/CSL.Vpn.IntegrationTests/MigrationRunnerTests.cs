@@ -1,4 +1,5 @@
 using Microsoft.Extensions.Logging.Abstractions;
+using CSL.Vpn.ControlPlane;
 using Npgsql;
 using Xunit;
 
