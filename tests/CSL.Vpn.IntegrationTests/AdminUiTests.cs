@@ -172,7 +172,12 @@ public sealed class AdminUiTests(ApiFixture fixture)
         var signatureIndex = separator + 1;
         var replacement = cookie[signatureIndex] == 'A' ? 'B' : 'A';
         var tamperedCookie = cookie[..signatureIndex] + replacement + cookie[(signatureIndex + 1)..];
-        using var tampered = await client.SendAsync(
+        using var noCookieClient = fixture.CreateClient(new WebApplicationFactoryClientOptions
+        {
+            AllowAutoRedirect = false,
+            HandleCookies = false,
+        });
+        using var tampered = await noCookieClient.SendAsync(
             WithCookie(new HttpRequestMessage(HttpMethod.Get, "/admin/ui/"), tamperedCookie));
         Assert.Equal(HttpStatusCode.Redirect, tampered.StatusCode);
     }
