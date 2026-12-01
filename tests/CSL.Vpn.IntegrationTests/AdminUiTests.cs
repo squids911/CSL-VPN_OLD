@@ -94,12 +94,12 @@ public sealed class AdminUiTests(ApiFixture fixture)
             new JsonSerializerOptions(JsonSerializerDefaults.Web));
         Assert.NotNull(enroll);
 
-        // Heartbeat marks the device online; status is based on recent onlineHeartbeat, not an open session.
-        using (var heartbeat = new HttpRequestMessage(HttpMethod.Post, "/session/heartbeat"))
+        // Heartbeat marks the device online; status is based on recent heartbeat, not an open session.
+        using (var onlineHeartbeat = new HttpRequestMessage(HttpMethod.Post, "/session/heartbeat"))
         {
-            heartbeat.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", enroll.Credential);
-            using var onlineHeartbeatResponse = await client.SendAsync(heartbeat);
-            Assert.Equal(HttpStatusCode.OK, heartbeatResponse.StatusCode);
+            onlineHeartbeat.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", enroll.Credential);
+            using var onlineHeartbeatResponse = await client.SendAsync(onlineHeartbeat);
+            Assert.Equal(HttpStatusCode.OK, onlineHeartbeatResponse.StatusCode);
         }
 
         var dashboard2 = await GetStringAsync(client, "/admin/ui/", cookie);
