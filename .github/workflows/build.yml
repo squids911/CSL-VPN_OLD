@@ -2,7 +2,7 @@ name: build
 
 on:
   push:
-    branches: [main, develop]
+    branches: [main, develop, 'feature/*']
   pull_request:
     branches: [main, develop]
   workflow_dispatch:
@@ -61,13 +61,22 @@ jobs:
         run: dotnet build .\client\src\CSLVpn.Service\CSLVpn.Service.csproj -c Release
       - name: Build tray
         run: dotnet build .\client\src\CSLVpn.Tray\CSLVpn.Tray.csproj -c Release
-      - name: Publish Windows x64 service
-        run: dotnet publish .\client\src\CSLVpn.Service\CSLVpn.Service.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o .\artifacts\service
-      - name: Publish Windows x64 tray
-        run: dotnet publish .\client\src\CSLVpn.Tray\CSLVpn.Tray.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o .\artifacts\tray
+      - name: Publish self-contained Windows x64 service
+        run: dotnet publish .\client\src\CSLVpn.Service\CSLVpn.Service.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o .\client\installer\payload\service
+      - name: Publish self-contained Windows x64 tray
+        run: dotnet publish .\client\src\CSLVpn.Tray\CSLVpn.Tray.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o .\client\installer\payload\tray
+      - name: Install Inno Setup
+        run: choco install innosetup --yes --no-progress
+      - name: Compile installer
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { throw "Inno Setup compiler not found: $iscc" }
+          & $iscc /Qp .\client\installer\CSLVpn.iss
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed with exit code $LASTEXITCODE" }
       - uses: actions/upload-artifact@v4
         with:
-          name: cslvpn-windows-x64
-          path: .\artifacts
+          name: cslvpn-windows-installer-x64
+          path: client/artifacts/CSL-VPN-Setup-*-win-x64.exe
           if-no-files-found: error
           retention-days: 30
