@@ -146,8 +146,19 @@ public sealed class Worker(
             return false;
 
         var deviceId = identityStore.LoadOrCreateDeviceId();
+        var displayName = Environment.MachineName;
         var result = await client.EnrollAsync(
-            networkPassword, Environment.MachineName, deviceId, cancellationToken);
+            networkPassword, displayName, deviceId, cancellationToken);
+        if (result.Error == "display_name_in_use")
+        {
+            displayName = $"{Environment.MachineName}-{deviceId.ToString("N")[..8]}";
+            logger.LogWarning(
+                "Device name {DisplayName} is already in use; retrying enrollment with unique name {FallbackName}.",
+                Environment.MachineName,
+                displayName);
+            result = await client.EnrollAsync(
+                networkPassword, displayName, deviceId, cancellationToken);
+        }
 
         if (result.Success && result.Value is not null)
         {
