@@ -6,9 +6,9 @@ namespace CSL.Vpn.ControlPlane;
 
 /// <summary>
 /// Applies db/migrations embedded in the assembly, in file-name order, and
-/// records them in schema_migrations. Migrations carry their own
-/// transactions (BEGIN/COMMIT in the .sql files), so each file is all or
-/// nothing; the marker row is written right after.
+/// records them in schema_migrations. A PostgreSQL advisory lock serializes
+/// startup across replicas, and each migration plus its marker is committed
+/// in one transaction. SQL files retain BEGIN/COMMIT for first-boot scripts.
 ///
 /// Baseline rule for databases that predate the migrator: if the devices
 /// table already exists, 0001 is recorded as applied without re-running, and
