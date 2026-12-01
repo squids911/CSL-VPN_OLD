@@ -21,39 +21,22 @@ public sealed class ManagementApiClient
             : new Uri(endpoint.AbsoluteUri + "/", UriKind.Absolute);
     }
 
-    public async Task<EnrollmentResult> EnrollAsync(
-        string bootstrapToken,
-        string deviceName,
-        string deviceFingerprint,
-        string deviceCredential,
-        CancellationToken cancellationToken = default)
+    public async Task<EnrollmentResult> EnrollAsync(string bootstrapToken, string deviceName, string deviceFingerprint, string deviceCredential, CancellationToken cancellationToken = default)
     {
         var request = new EnrollmentRequest(bootstrapToken, deviceName, deviceFingerprint, deviceCredential);
-        using var response = await _http.PostAsJsonAsync(
-            new Uri(_endpoint, "api/v1/enroll"), request, cancellationToken);
+        using var response = await _http.PostAsJsonAsync(new Uri(_endpoint, "api/v1/enroll"), request, cancellationToken);
         response.EnsureSuccessStatusCode();
-
         return await response.Content.ReadFromJsonAsync<EnrollmentResult>(cancellationToken)
             ?? throw new InvalidDataException("The management API returned an empty enrollment response.");
     }
 
-    public Task<DeviceProfile> GetDeviceProfileAsync(
-        string deviceCredential,
-        CancellationToken cancellationToken = default) =>
-        SendAuthorizedAsync<DeviceProfile>(
-            HttpMethod.Get, "api/v1/device", deviceCredential, null, cancellationToken);
+    public Task<DeviceProfile> GetDeviceProfileAsync(string deviceCredential, CancellationToken cancellationToken = default) =>
+        SendAuthorizedAsync<DeviceProfile>(HttpMethod.Get, "api/v1/device", deviceCredential, null, cancellationToken);
 
-    public Task<SoftEtherCredentials> GetSoftEtherCredentialsAsync(
-        string deviceCredential,
-        CancellationToken cancellationToken = default) =>
-        SendAuthorizedAsync<SoftEtherCredentials>(
-            HttpMethod.Get, "api/v1/device/vpn-credentials", deviceCredential, null, cancellationToken);
+    public Task<SoftEtherCredentials> GetSoftEtherCredentialsAsync(string deviceCredential, CancellationToken cancellationToken = default) =>
+        SendAuthorizedAsync<SoftEtherCredentials>(HttpMethod.Get, "api/v1/device/vpn-credentials", deviceCredential, null, cancellationToken);
 
-    public Task<SessionLease> StartSessionAsync(
-        string deviceCredential,
-        VpnProtocol protocol,
-        TransportMode transport,
-        CancellationToken cancellationToken = default)
+    public Task<SessionLease> StartSessionAsync(string deviceCredential, VpnProtocol protocol, TransportMode transport, CancellationToken cancellationToken = default)
     {
         if (transport == TransportMode.Automatic)
             throw new ArgumentException("Automatic transport must be resolved to a tested transport before requesting a session.", nameof(transport));
@@ -61,43 +44,20 @@ public sealed class ManagementApiClient
         var request = new StartSessionRequest(
             protocol == VpnProtocol.SoftEther ? "softether" : "wireguard",
             transport == TransportMode.Udp ? "udp" : "tcp");
-
-        return SendAuthorizedAsync<SessionLease>(
-            HttpMethod.Post, "api/v1/sessions", deviceCredential, request, cancellationToken);
+        return SendAuthorizedAsync<SessionLease>(HttpMethod.Post, "api/v1/sessions", deviceCredential, request, cancellationToken);
     }
 
-    public async Task SendHeartbeatAsync(
-        string deviceCredential,
-        string sessionToken,
-        CancellationToken cancellationToken = default)
+    public async Task SendHeartbeatAsync(string deviceCredential, string sessionToken, CancellationToken cancellationToken = default)
     {
-        _ = await SendAuthorizedAsync<HeartbeatResult>(
-            HttpMethod.Post,
-            "api/v1/heartbeat",
-            deviceCredential,
-            new HeartbeatRequest(sessionToken),
-            cancellationToken);
+        _ = await SendAuthorizedAsync<HeartbeatResult>(HttpMethod.Post, "api/v1/heartbeat", deviceCredential, new SessionTokenRequest(sessionToken), cancellationToken);
     }
 
-    public async Task DisconnectSessionAsync(
-        string deviceCredential,
-        string sessionToken,
-        CancellationToken cancellationToken = default)
+    public async Task DisconnectSessionAsync(string deviceCredential, string sessionToken, CancellationToken cancellationToken = default)
     {
-        _ = await SendAuthorizedAsync<DisconnectResult>(
-            HttpMethod.Post,
-            "api/v1/sessions/disconnect",
-            deviceCredential,
-            new HeartbeatRequest(sessionToken),
-            cancellationToken);
+        _ = await SendAuthorizedAsync<DisconnectResult>(HttpMethod.Post, "api/v1/sessions/disconnect", deviceCredential, new SessionTokenRequest(sessionToken), cancellationToken);
     }
 
-    private async Task<T> SendAuthorizedAsync<T>(
-        HttpMethod method,
-        string path,
-        string deviceCredential,
-        object? body,
-        CancellationToken cancellationToken)
+    private async Task<T> SendAuthorizedAsync<T>(HttpMethod method, string path, string deviceCredential, object? body, CancellationToken cancellationToken)
     {
         using var request = new HttpRequestMessage(method, new Uri(_endpoint, path));
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", deviceCredential);
@@ -120,7 +80,7 @@ public sealed class ManagementApiClient
         [property: System.Text.Json.Serialization.JsonPropertyName("protocol")] string Protocol,
         [property: System.Text.Json.Serialization.JsonPropertyName("transport")] string Transport);
 
-    private sealed record HeartbeatRequest(
+    private sealed record SessionTokenRequest(
         [property: System.Text.Json.Serialization.JsonPropertyName("session_token")] string SessionToken);
 
     private sealed record HeartbeatResult(
@@ -128,3 +88,4 @@ public sealed class ManagementApiClient
 
     private sealed record DisconnectResult(
         [property: System.Text.Json.Serialization.JsonPropertyName("status")] string Status);
+}
