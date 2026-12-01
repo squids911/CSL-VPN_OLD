@@ -136,7 +136,7 @@ if [[ "$ready" -ne 1 ]]; then
 services:
   api:
     image: "$old_image"
-  YAML
+YAML
     dc up -d --no-deps --no-build api || true
   fi
   write_status "error" "Health check failed. Database backup restored and previous API image restarted."
