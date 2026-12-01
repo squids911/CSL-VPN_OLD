@@ -3,13 +3,12 @@ set -Eeuo pipefail
 
 REPOSITORY="squids911/CSL-VPN"
 DEPLOY_ROOT="/opt/csl-vpn"
-SOURCE_ROOT="/opt/csl-vpn-integration-c2979c5"
 RELEASE_ROOT="/opt/csl-vpn-releases"
 STATE_ROOT="/var/lib/csl-vpn-updater"
 API_STATE_ROOT="$STATE_ROOT/api"
 BACKUP_ROOT="/var/backups/csl-vpn"
 ENV_FILE="$DEPLOY_ROOT/deploy/.env"
-COMPOSE_FILE="$SOURCE_ROOT/deploy/compose.yaml"
+COMPOSE_FILE=""
 OVERRIDE_FILE="$STATE_ROOT/compose.override.yaml"
 API_URL="http://10.254.100.252:8088/health/ready"
 DB_CONTAINER="deploy-db-1"
@@ -40,12 +39,10 @@ if [[ -f "$API_STATE_ROOT/request" ]]; then
   rm -f "$API_STATE_ROOT/request"
 fi
 
-for required in "$ENV_FILE" "$COMPOSE_FILE"; do
-  if [[ ! -f "$required" ]]; then
-    write_status "error" "Required deployment file is missing: $required"
-    exit 1
-  fi
-done
+if [[ ! -f "$ENV_FILE" ]]; then
+  write_status "error" "Deployment environment file is missing: $ENV_FILE"
+  exit 1
+fi
 
 write_status "checking" "Checking the latest stable GitHub Release ($REQUEST_REASON)..."
 if ! release_json="$(curl -fsSL --retry 3 --retry-delay 2 -H 'Accept: application/vnd.github+json' -H 'User-Agent: CSL-VPN-Server-Updater' "https://api.github.com/repos/$REPOSITORY/releases/latest")"; then
@@ -60,6 +57,8 @@ fi
 
 current_tag=""
 [[ -f "$STATE_ROOT/current-tag" ]] && current_tag="$(cat "$STATE_ROOT/current-tag")"
+current_source=""
+[[ -f "$STATE_ROOT/current-source" ]] && current_source="$(cat "$STATE_ROOT/current-source")"
 if [[ "$tag" == "$current_tag" ]]; then
   write_status "current" "Server is already running release $tag."
   exit 0
@@ -85,6 +84,12 @@ if [[ ! -f "$source_dir/src/CSL.Vpn.ControlPlane/Dockerfile" ]]; then
   mkdir -p "$source_dir"
   tar -xzf "$archive" --strip-components=1 -C "$source_dir"
   rm -f "$archive"
+fi
+
+COMPOSE_FILE="$source_dir/deploy/compose.yaml"
+if [[ ! -f "$COMPOSE_FILE" ]]; then
+  write_status "error" "Release $tag does not contain deploy/compose.yaml."
+  exit 1
 fi
 
 cat >"$OVERRIDE_FILE" <<YAML
@@ -120,6 +125,10 @@ if ! dc build api || ! dc up -d --no-deps --force-recreate --no-build api; then
   docker exec "$DB_CONTAINER" psql -U cslvpn -d postgres -v ON_ERROR_STOP=1 -c 'CREATE DATABASE cslvpn OWNER cslvpn'
   docker exec -i "$DB_CONTAINER" pg_restore -U cslvpn -d cslvpn --no-owner <"$backup"
   if [[ -n "$old_image" ]]; then
+    old_source="${current_source:-/opt/csl-vpn-integration-c2979c5}"
+    if [[ -f "$old_source/deploy/compose.yaml" ]]; then
+      COMPOSE_FILE="$old_source/deploy/compose.yaml"
+    fi
     cat >"$OVERRIDE_FILE" <<YAML
 services:
   api:
@@ -143,6 +152,10 @@ if [[ "$ready" -ne 1 ]]; then
   docker exec "$DB_CONTAINER" psql -U cslvpn -d postgres -v ON_ERROR_STOP=1 -c 'CREATE DATABASE cslvpn OWNER cslvpn'
   docker exec -i "$DB_CONTAINER" pg_restore -U cslvpn -d cslvpn --no-owner <"$backup"
   if [[ -n "$old_image" ]]; then
+    old_source="${current_source:-/opt/csl-vpn-integration-c2979c5}"
+    if [[ -f "$old_source/deploy/compose.yaml" ]]; then
+      COMPOSE_FILE="$old_source/deploy/compose.yaml"
+    fi
     cat >"$OVERRIDE_FILE" <<YAML
 services:
   api:
@@ -156,5 +169,6 @@ fi
 
 printf '%s\n' "$tag" >"$STATE_ROOT/current-tag"
 printf '%s\n' "$image_tag" >"$STATE_ROOT/current-image"
-chmod 644 "$STATE_ROOT/current-tag" "$STATE_ROOT/current-image"
+printf '%s\n' "$source_dir" >"$STATE_ROOT/current-source"
+chmod 644 "$STATE_ROOT/current-tag" "$STATE_ROOT/current-image" "$STATE_ROOT/current-source"
 write_status "success" "Server updated successfully to $tag. Database backup: $backup"
