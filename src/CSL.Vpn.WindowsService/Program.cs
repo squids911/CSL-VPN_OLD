@@ -1,7 +1,13 @@
 using CSL.Vpn.WindowsService;
 using Microsoft.Extensions.Hosting.WindowsServices;
 
-var builder = Host.CreateApplicationBuilder(args);
+var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings
+{
+    Args = args,
+    // Windows services start with System32 as their working directory.
+    // Load appsettings.json beside the installed executable instead.
+    ContentRootPath = AppContext.BaseDirectory,
+});
 builder.Services.AddWindowsService(options =>
 {
     options.ServiceName = "CSL VPN Agent";
