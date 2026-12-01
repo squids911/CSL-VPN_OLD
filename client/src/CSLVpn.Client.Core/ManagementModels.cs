@@ -18,6 +18,12 @@ public sealed record DeviceProfile(
     [property: JsonPropertyName("site_id")] string? SiteId,
     [property: JsonPropertyName("status")] string Status);
 
+public sealed record SoftEtherCredentials(
+    [property: JsonPropertyName("device_id")] string DeviceId,
+    [property: JsonPropertyName("softether_username")] string Username,
+    [property: JsonPropertyName("softether_password")] string Password,
+    [property: JsonPropertyName("auth_type")] string AuthType);
+
 public sealed record SessionLease(
     [property: JsonPropertyName("session_id")] string SessionId,
     [property: JsonPropertyName("session_token")] string SessionToken,
