@@ -76,7 +76,7 @@ and active configuration:
 
 ```bash
 sudo ss -lunp | grep vpnserver || true
-sudo grep -niE 'UdpAccelPort|DisableNatTraversal|DisableUdpAcceleration' /path/to/vpn_server.config
+cfg="$(sudo find / -type f -name vpn_server.config -print -quit 2>/dev/null)"; if [ -n "$cfg" ]; then sudo grep -niE 'UdpAccelPort|DisableNatTraversal|DisableUdpAcceleration' "$cfg"; else echo "vpn_server.config not found"; fi
 ```
 
 Do not assume the planned port 28457 is active. Only forward a fixed UDP port
