@@ -106,7 +106,41 @@ $isccCommand = Get-Command 'ISCC.exe' -ErrorAction SilentlyContinue
 $iscc = if ($isccCommand) { $isccCommand.Source } else { Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Inno Setup 6\ISCC.exe' }
 if (-not (Test-Path $iscc)) { throw 'Inno Setup 6 compiler was not found.' }
 
-$numericVersion = ($Version -replace '^[vV]', '') -replace '-.*$', ''
+$packageVersion = $Version -replace '^[vV]', ''
+$numericVersion = $packageVersion -replace '-.*
+if ($numericVersion -notmatch '^\d+\.\d+\.\d+(\.\d+)?$') { throw "Invalid release version: $Version" }
+if (($numericVersion.Split('.')).Count -eq 3) { $numericVersion += '.0' }
+
+& $iscc "/DAppVersion=$packageVersion" "/DFileVersion=$numericVersion" "/DStageDir=$stage" "/DOutputDir=$out" (Join-Path $PSScriptRoot 'CSL-VPN.iss')
+if ($LASTEXITCODE -ne 0) { throw "Inno Setup compilation failed: $LASTEXITCODE" }
+
+$setupExe = Join-Path $out "CSL-VPN-Setup-$packageVersion.exe"
+if (-not (Test-Path $setupExe)) { throw "Installer output missing: $setupExe" }
+$setupHash = (Get-FileHash $setupExe -Algorithm SHA256).Hash.ToLowerInvariant()
+$softEtherHash = $downloadHash
+@"
+$setupHash  $(Split-Path $setupExe -Leaf)
+$softEtherHash  $softEtherFile
+SoftEther signer: $($signature.SignerCertificate.Subject)
+"@ | Set-Content -Path (Join-Path $out 'SHA256SUMS.txt') -Encoding ascii
+Write-Host "Installer ready: $setupExe"
+) { throw "Invalid release version: $Version" }
+if (($numericVersion.Split('.')).Count -eq 3) { $numericVersion += '.0' }
+
+& $iscc "/DAppVersion=$Version" "/DFileVersion=$numericVersion" "/DStageDir=$stage" "/DOutputDir=$out" (Join-Path $PSScriptRoot 'CSL-VPN.iss')
+if ($LASTEXITCODE -ne 0) { throw "Inno Setup compilation failed: $LASTEXITCODE" }
+
+$setupExe = Join-Path $out "CSL-VPN-Setup-$Version.exe"
+if (-not (Test-Path $setupExe)) { throw "Installer output missing: $setupExe" }
+$setupHash = (Get-FileHash $setupExe -Algorithm SHA256).Hash.ToLowerInvariant()
+$softEtherHash = $downloadHash
+@"
+$setupHash  $(Split-Path $setupExe -Leaf)
+$softEtherHash  $softEtherFile
+SoftEther signer: $($signature.SignerCertificate.Subject)
+"@ | Set-Content -Path (Join-Path $out 'SHA256SUMS.txt') -Encoding ascii
+Write-Host "Installer ready: $setupExe"
+, ''
 if ($numericVersion -notmatch '^\d+\.\d+\.\d+(\.\d+)?$') { throw "Invalid release version: $Version" }
 if (($numericVersion.Split('.')).Count -eq 3) { $numericVersion += '.0' }
 
