@@ -304,7 +304,7 @@ public sealed class SoftEtherIpBindingService(
         ["SrcIpAddress_ip"] = sourceAddress,
         ["SrcSubnetMask_ip"] = sourceMask,
         ["SrcUsername_str"] = username,
-        ["Protocol_u32"] = 0,
+        ["Protocol_u32"] = 0u,
     };
 
     private sealed record DeviceAddress(Guid DeviceId, string Address);
