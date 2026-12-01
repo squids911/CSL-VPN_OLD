@@ -51,6 +51,10 @@ public static class DeviceAuth
         return token.Length == 0 ? null : TokenService.Hash(token);
     }
 
+    /// <summary>
+    /// Resolves a bearer credential to its device identity. Returns null for
+    /// missing, invalid, revoked, or expired credentials.
+    /// </summary>
     public static async Task<DeviceIdentity?> ResolveAsync(
         NpgsqlDataSource dataSource,
         HttpRequest request,
