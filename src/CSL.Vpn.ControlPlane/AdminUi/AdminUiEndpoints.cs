@@ -8,7 +8,7 @@ namespace CSL.Vpn.ControlPlane.AdminUi;
 /// <summary>
 /// Minimal server-rendered operator UI at /admin/ui. Cookie sessions
 /// (HMAC-stamped, see AdminUiAuth), CSRF tokens on every form, strict
-/// security headers, and rate-limited login. No JavaScript.
+/// security headers, a same-origin context-menu script, and rate-limited login.
 /// </summary>
 public static class AdminUiEndpoints
 {
@@ -22,7 +22,7 @@ public static class AdminUiEndpoints
 
         ui.MapGet("/login", () => Page("CSL VPN — sign in", LoginForm(null)));
         ui.MapPost("/login", LoginAsync).RequireRateLimiting("adminui");
-        ui.MapPost("/logout", Logout);
+        ui.MapPost("/logout", Logout).AddEndpointFilter(AuthFilter).AddEndpointFilter(CsrfFilter);
 
         ui.MapGet("/", DashboardAsync).AddEndpointFilter(AuthFilter);
         ui.MapPost("/codes", CreateCodeAsync)
@@ -337,7 +337,7 @@ public static class AdminUiEndpoints
             body.Append($"<tr><td>{Fmt(code.CreatedAt)}</td><td>{Fmt(code.ExpiresAt)}</td><td>{state}</td></tr>");
         }
 
-        body.Append("</table>");
+        body.Append($"""</table><form method="post" action="/admin/ui/logout" class="inline"><input type="hidden" name="csrf" value="{{csrf}}"><button type="submit">Sign out</button></form>""");
         return Page("CSL VPN — admin", body.ToString());
     }
 
@@ -441,7 +441,6 @@ public static class AdminUiEndpoints
               {{body}}
               <script src="/admin/ui/admin.js" defer></script>
               <hr>
-              <form method="post" action="/admin/ui/logout" class="inline"><button type="submit">Sign out</button></form>
             </body>
             </html>
             """, "text/html; charset=utf-8", statusCode: statusCode);
