@@ -103,7 +103,8 @@ public static class EnrollmentEndpoints
             else
             {
                 await using var rename = new NpgsqlCommand(
-                    "UPDATE devices SET display_name = @name WHERE id = @id", connection, transaction);
+                    "UPDATE devices SET display_name = @name, enrolled_at = now(), last_seen_at = now() WHERE id = @id",
+                    connection, transaction);
                 rename.Parameters.AddWithValue("name", displayName);
                 rename.Parameters.AddWithValue("id", deviceId);
                 await rename.ExecuteNonQueryAsync(cancellationToken);
