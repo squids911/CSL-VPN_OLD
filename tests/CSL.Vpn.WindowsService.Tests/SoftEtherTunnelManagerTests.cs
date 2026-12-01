@@ -27,13 +27,16 @@ public sealed class SoftEtherTunnelManagerTests
     }
 
     [Fact]
-    public void Netsh_arguments_quote_adapter_and_apply_static_address()
+    public void Netsh_arguments_set_static_address_without_default_gateway()
     {
         var args = SoftEtherTunnelManager.BuildNetshArguments(
-            "VPN Client Adapter - CSLVPN", "10.255.0.42", "255.255.252.0", "10.255.0.1");
+            "VPN Client Adapter - CSLVPN", "10.255.0.42", "255.255.252.0");
+
         Assert.Equal(
-            "interface ip set address name=\"VPN Client Adapter - CSLVPN\" static 10.255.0.42 255.255.252.0 10.255.0.1 1",
+            "interface ipv4 set address name=\"VPN Client Adapter - CSLVPN\" source=static address=10.255.0.42 mask=255.255.252.0 gateway=none store=persistent",
             args);
+        Assert.Contains("gateway=none", args);
+        Assert.DoesNotContain("10.255.0.1", args);
     }
 
     [Fact]
