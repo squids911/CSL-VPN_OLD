@@ -27,6 +27,7 @@ OutputBaseFilename=CSL-VPN-Setup-{#AppVersion}
 ArchitecturesAllowed=x64
 ArchitecturesInstallIn64BitMode=x64
 PrivilegesRequired=admin
+MinVersion=10.0.17763
 DisableProgramGroupPage=yes
 DisableDirPage=yes
 UsePreviousAppDir=yes

@@ -22,6 +22,30 @@ if (-not (Test-Path (Join-Path $softEtherDir 'vpncmd.exe')) -and
     throw 'SoftEther vpncmd executable is missing.'
 }
 
+function Assert-X64PeExecutable([string]$Path) {
+    $bytes = [System.IO.File]::ReadAllBytes($Path)
+    if ($bytes.Length -lt 64 -or $bytes[0] -ne 0x4D -or $bytes[1] -ne 0x5A) {
+        throw "Executable is corrupt or not a Windows PE file: $Path"
+    }
+    $peOffset = [BitConverter]::ToInt32($bytes, 0x3C)
+    if ($peOffset -lt 64 -or $peOffset + 6 -gt $bytes.Length -or
+        [System.Text.Encoding]::ASCII.GetString($bytes, $peOffset, 4) -ne "PE`0`0") {
+        throw "Executable has an invalid PE header: $Path"
+    }
+    $machine = [BitConverter]::ToUInt16($bytes, $peOffset + 4)
+    if ($machine -ne 0x8664) {
+        throw ("Executable is not AMD64 (PE machine 0x{0:X4}): {1}" -f $machine, $Path)
+    }
+}
+
+# Validate every executable before stopping or replacing an existing installation.
+Assert-X64PeExecutable $agentExe
+Assert-X64PeExecutable $trayExe
+Assert-X64PeExecutable $vpnClientExe
+$vpnCmdExe = Join-Path $softEtherDir 'vpncmd_x64.exe'
+if (-not (Test-Path $vpnCmdExe)) { $vpnCmdExe = Join-Path $softEtherDir 'vpncmd.exe' }
+Assert-X64PeExecutable $vpnCmdExe
+
 function Remove-ServiceRegistration([string]$Name) {
     $service = Get-Service -Name $Name -ErrorAction SilentlyContinue
     if ($service -and $service.Status -ne 'Stopped') {

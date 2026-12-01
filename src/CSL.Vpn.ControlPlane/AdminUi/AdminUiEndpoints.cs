@@ -59,7 +59,7 @@ public static class AdminUiEndpoints
         http.Response.Cookies.Append(AdminUiAuth.CookieName, cookieValue, new CookieOptions
         {
             HttpOnly = true,
-            Secure = true,
+            Secure = AdminUiAuth.IsSecureRequest(http, configuration),
             SameSite = SameSiteMode.Strict,
             Expires = DateTimeOffset.UtcNow.Add(AdminUiAuth.SessionLifetime),
             Path = "/admin/ui",
