@@ -6,9 +6,9 @@ concurrency:
 
 on:
   push:
-    branches: [main, develop, 'feature/*']
+    branches: [main, develop, 'feature/*', 'fix/*', 'integration/admin-ui-main']
   pull_request:
-    branches: [main, develop]
+    branches: [main, develop, integration/admin-ui-main]
   workflow_dispatch:
 
 jobs:
