@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text;
+using System.Text.Json;
 using CSL.Vpn.ControlPlane.Security;
 using Npgsql;
 
@@ -26,6 +27,8 @@ public static class AdminUiEndpoints
 
         ui.MapGet("/", DashboardAsync).AddEndpointFilter(AuthFilter);
         ui.MapPost("/network-password", SetNetworkPasswordAsync)
+            .AddEndpointFilter(AuthFilter).AddEndpointFilter(CsrfFilter);
+        ui.MapPost("/update", RequestServerUpdateAsync)
             .AddEndpointFilter(AuthFilter).AddEndpointFilter(CsrfFilter);
         ui.MapPost("/devices/{deviceId:guid}/revoke", RevokeAsync)
             .AddEndpointFilter(AuthFilter).AddEndpointFilter(CsrfFilter);
@@ -77,6 +80,31 @@ public static class AdminUiEndpoints
         HttpContext http, IConfiguration configuration, NpgsqlDataSource dataSource, CancellationToken cancellationToken)
     {
         return await RenderDashboardAsync(http, configuration, dataSource, null, cancellationToken);
+    }
+
+    private static async Task<IResult> RequestServerUpdateAsync(
+        HttpContext http, IConfiguration configuration, CancellationToken cancellationToken)
+    {
+        var requestPath = configuration["Updater:RequestPath"];
+        if (string.IsNullOrWhiteSpace(requestPath))
+            return Results.Problem("Server updater is not configured.", statusCode: StatusCodes.Status503ServiceUnavailable);
+
+        try
+        {
+            var directory = Path.GetDirectoryName(requestPath);
+            if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
+            if (File.Exists(requestPath))
+                return Results.Redirect("/admin/ui/");
+
+            await File.WriteAllTextAsync(
+                requestPath, DateTimeOffset.UtcNow.ToString("O"), cancellationToken);
+            return Results.Redirect("/admin/ui/");
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            return Results.Problem("Could not request a server update. Check the host updater installation.",
+                statusCode: StatusCodes.Status503ServiceUnavailable);
+        }
     }
 
     private static async Task<IResult> SetNetworkPasswordAsync(
@@ -265,6 +293,7 @@ public static class AdminUiEndpoints
 
         var devices = await LoadDevicesAsync(dataSource, cancellationToken);
         var passwordUpdatedAt = await LoadNetworkPasswordUpdatedAtAsync(dataSource, cancellationToken);
+        var updateStatus = await LoadServerUpdateStatusAsync(configuration, cancellationToken);
         var passwordStatus = passwordUpdatedAt is null
             ? "Not configured — new devices cannot enroll yet."
             : "Last changed " + Fmt(passwordUpdatedAt) + " UTC. Existing enrolled devices keep working when this password changes.";
@@ -326,6 +355,14 @@ public static class AdminUiEndpoints
         body.Append($"""
             </table>
 
+            <h2>Server updates</h2>
+            <p class="muted">Automatic GitHub Release checks run weekly. Manual checks create a database backup before installing an update.</p>
+            <p><strong>{E(updateStatus.Status)}</strong> — {E(updateStatus.Message)}</p>
+            <form method="post" action="/admin/ui/update" class="inline">
+              <input type="hidden" name="csrf" value="{csrf}">
+              <button type="submit">Check for updates and install</button>
+            </form>
+
             <h2>Network password</h2>
             <p class="muted">{passwordStatus}</p>
             <form method="post" action="/admin/ui/network-password" class="inline">
@@ -368,6 +405,32 @@ public static class AdminUiEndpoints
         return devices;
     }
 
+    private static async Task<ServerUpdateStatus> LoadServerUpdateStatusAsync(
+        IConfiguration configuration, CancellationToken cancellationToken)
+    {
+        var path = configuration["Updater:StatePath"];
+        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
+            return new ServerUpdateStatus("Not installed", "Host updater has not been installed yet.");
+
+        try
+        {
+            await using var stream = File.OpenRead(path);
+            using var document = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken);
+            var root = document.RootElement;
+            var status = root.TryGetProperty("status", out var statusElement)
+                ? statusElement.GetString() ?? "unknown"
+                : "unknown";
+            var message = root.TryGetProperty("message", out var messageElement)
+                ? messageElement.GetString() ?? string.Empty
+                : string.Empty;
+            return new ServerUpdateStatus(status, message);
+        }
+        catch (Exception exception) when (exception is IOException or JsonException or UnauthorizedAccessException)
+        {
+            return new ServerUpdateStatus("Unavailable", "Updater status cannot be read.");
+        }
+    }
+
     private static async Task<DateTimeOffset?> LoadNetworkPasswordUpdatedAtAsync(
         NpgsqlDataSource dataSource, CancellationToken cancellationToken)
     {
@@ -377,6 +440,8 @@ public static class AdminUiEndpoints
         return value is DateTimeOffset updatedAt ? updatedAt : null;
     }
     // ---- rendering helpers ----
+
+    private sealed record ServerUpdateStatus(string Status, string Message);
 
     private sealed record DeviceRow(
         Guid DeviceId, string DisplayName, DateTimeOffset EnrolledAt,
