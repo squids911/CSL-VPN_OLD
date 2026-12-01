@@ -43,8 +43,6 @@ public sealed class SoftEtherTunnelManager(
 
     public string AccountName => configuration["Tunnel:AccountName"] ?? "CSLVPN";
 
-    public string Gateway => configuration["Tunnel:Gateway"] ?? "10.255.0.1";
-
     public string SubnetMask => configuration["Tunnel:SubnetMask"] ?? "255.255.252.0";
 
     public string SoftEtherDir =>
@@ -132,8 +130,8 @@ public sealed class SoftEtherTunnelManager(
     public static string BuildPasswordArguments(string account, string credential) =>
         $"AccountPasswordSet {account} /PASSWORD:{credential} /TYPE:radius";
 
-    public static string BuildNetshArguments(string adapterDisplayName, string address, string mask, string gateway) =>
-        $"interface ip set address name=\"{adapterDisplayName}\" static {address} {mask} {gateway} 1";
+    public static string BuildNetshArguments(string adapterDisplayName, string address, string mask) =>
+        $"interface ipv4 set address name=\"{adapterDisplayName}\" source=static address={address} mask={mask} gateway=none store=persistent";
 
     private async Task EnsureClientServiceAsync(CancellationToken cancellationToken)
     {
@@ -228,7 +226,7 @@ public sealed class SoftEtherTunnelManager(
     {
         var result = await RunAsync(
             "netsh.exe",
-            BuildNetshArguments(AdapterDisplayName, address, SubnetMask, Gateway),
+            BuildNetshArguments(AdapterDisplayName, address, SubnetMask),
             cancellationToken);
         if (result.ExitCode != 0)
         {
