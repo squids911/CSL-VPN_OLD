@@ -167,8 +167,13 @@ public sealed class AdminUiTests(ApiFixture fixture)
         using var heartbeatResponse = await client.SendAsync(heartbeat);
         Assert.Equal(HttpStatusCode.Unauthorized, heartbeatResponse.StatusCode);
 
+        var separator = cookie.IndexOf('.', StringComparison.Ordinal);
+        Assert.True(separator > 0 && separator + 1 < cookie.Length);
+        var signatureIndex = separator + 1;
+        var replacement = cookie[signatureIndex] == 'A' ? 'B' : 'A';
+        var tamperedCookie = cookie[..signatureIndex] + replacement + cookie[(signatureIndex + 1)..];
         using var tampered = await client.SendAsync(
-            WithCookie(new HttpRequestMessage(HttpMethod.Get, "/admin/ui/"), cookie[..^2] + "xx"));
+            WithCookie(new HttpRequestMessage(HttpMethod.Get, "/admin/ui/"), tamperedCookie));
         Assert.Equal(HttpStatusCode.Redirect, tampered.StatusCode);
     }
 
