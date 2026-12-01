@@ -53,9 +53,8 @@ public sealed class AddressPoolTests(ApiFixture fixture)
 }
 
 /// <summary>
-/// /enroll is limited to 30 requests per minute per client IP (partitioned by
-/// the first X-Forwarded-For hop set by the reverse proxy). A fresh partition
-/// key isolates this test from every other test's traffic.
+/// Untrusted X-Forwarded-For headers must not let clients select their own
+/// rate-limit partition. The test host is not configured as a trusted proxy.
 /// </summary>
 [Collection(ApiCollection.Name)]
 public sealed class RateLimitingTests(ApiFixture fixture)
@@ -64,8 +63,6 @@ public sealed class RateLimitingTests(ApiFixture fixture)
     public async Task Enroll_is_rate_limited_per_client_ip()
     {
         using var client = fixture.CreateClient();
-        var partitionKey = $"test-{Guid.NewGuid():N}";
-
         HttpStatusCode lastStatus = default;
         var tooManyRequests = 0;
         string? rejectionBody = null;
@@ -73,7 +70,7 @@ public sealed class RateLimitingTests(ApiFixture fixture)
         for (var attempt = 0; attempt < 31; attempt++)
         {
             using var request = new HttpRequestMessage(HttpMethod.Post, "/enroll");
-            request.Headers.Add("X-Forwarded-For", partitionKey);
+            request.Headers.Add("X-Forwarded-For", $"spoof-{attempt}-{Guid.NewGuid():N}");
             request.Content = JsonContent.Create(new EnrollRequest("wrong-code", "rl", null));
             using var response = await client.SendAsync(request);
 
@@ -95,13 +92,11 @@ public sealed class RateLimitingTests(ApiFixture fixture)
     public async Task Heartbeat_is_rate_limited_per_client_ip()
     {
         using var client = fixture.CreateClient();
-        var partitionKey = $"test-{Guid.NewGuid():N}";
-
         var tooManyRequests = 0;
         for (var attempt = 0; attempt < 121; attempt++)
         {
             using var request = new HttpRequestMessage(HttpMethod.Post, "/session/heartbeat");
-            request.Headers.Add("X-Forwarded-For", partitionKey);
+            request.Headers.Add("X-Forwarded-For", $"spoof-{attempt}-{Guid.NewGuid():N}");
             request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", "wrong");
             using var response = await client.SendAsync(request);
             if (response.StatusCode == HttpStatusCode.TooManyRequests)
