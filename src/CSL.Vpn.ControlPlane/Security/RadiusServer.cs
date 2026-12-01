@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
+using System.Threading.RateLimiting;
 using Npgsql;
 
 namespace CSL.Vpn.ControlPlane.Security;
@@ -28,6 +29,15 @@ public sealed class RadiusServer(
 {
     private readonly string? _sharedSecret = configuration["Radius:SharedSecret"];
     private readonly int _port = configuration.GetValue("Radius:Port", 1812);
+    private readonly bool _requireIpBinding = configuration.GetValue("SoftEther:Enabled", false);
+    private readonly FixedWindowRateLimiter _rateLimiter = new(new FixedWindowRateLimiterOptions
+    {
+        PermitLimit = 600,
+        Window = TimeSpan.FromMinutes(1),
+        QueueLimit = 0,
+        AutoReplenishment = true,
+    });
+    private readonly SemaphoreSlim _inFlight = new(16, 16);
 
     /// <summary>The endpoint the UDP socket actually bound (port may be 0/ephemeral in tests).</summary>
     public IPEndPoint? BoundEndpoint { get; private set; }
@@ -56,6 +66,17 @@ public sealed class RadiusServer(
                 break;
             }
 
+            using var permit = _rateLimiter.AttemptAcquire();
+            if (!permit.IsAcquired || received.Buffer.Length > 4096)
+            {
+                continue;
+            }
+
+            if (!await _inFlight.WaitAsync(0, stoppingToken))
+            {
+                continue;
+            }
+
             try
             {
                 await HandleAsync(udp, received, stoppingToken);
@@ -64,7 +85,18 @@ public sealed class RadiusServer(
             {
                 logger.LogWarning(exception, "Discarding malformed RADIUS datagram from {Remote}.", received.RemoteEndPoint);
             }
+            finally
+            {
+                _inFlight.Release();
+            }
         }
+    }
+
+    public override void Dispose()
+    {
+        _rateLimiter.Dispose();
+        _inFlight.Dispose();
+        base.Dispose();
     }
 
     private async Task HandleAsync(UdpClient udp, UdpReceiveResult received, CancellationToken cancellationToken)
@@ -107,6 +139,7 @@ public sealed class RadiusServer(
               AND dc.secret_hash = @hash
               AND dc.revoked_at IS NULL
               AND d.revoked_at IS NULL
+              AND (@requireIpBinding = FALSE OR d.vpn_policy_synced_at IS NOT NULL)
             LIMIT 1
             """;
 
@@ -114,6 +147,7 @@ public sealed class RadiusServer(
         await using var command = new NpgsqlCommand(sql, connection);
         command.Parameters.AddWithValue("id", deviceId);
         command.Parameters.AddWithValue("hash", TokenService.Hash(credential));
+        command.Parameters.AddWithValue("requireIpBinding", _requireIpBinding);
         return await command.ExecuteScalarAsync(cancellationToken) is not null;
     }
 }

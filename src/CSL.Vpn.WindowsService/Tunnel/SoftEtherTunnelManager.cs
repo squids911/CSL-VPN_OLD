@@ -43,12 +43,10 @@ public sealed class SoftEtherTunnelManager(
 
     public string AccountName => configuration["Tunnel:AccountName"] ?? "CSLVPN";
 
-    public string Gateway => configuration["Tunnel:Gateway"] ?? "10.255.0.1";
-
     public string SubnetMask => configuration["Tunnel:SubnetMask"] ?? "255.255.252.0";
 
     public string SoftEtherDir =>
-        configuration["Tunnel:SoftEtherDir"] ?? @"C:\Program Files\SoftEther VPN Client";
+        configuration["Tunnel:SoftEtherDir"] ?? @"C:\Program Files\CSL VPN\softether";
 
     private string VpnCmdPath => Path.Combine(SoftEtherDir, "vpncmd.exe");
 
@@ -129,11 +127,11 @@ public sealed class SoftEtherTunnelManager(
     public static string BuildAccountCreateArguments(string account, string server, string hub, Guid deviceId, string nic) =>
         $"AccountCreate {account} /SERVER:{server} /HUB:{hub} /USERNAME:{deviceId} /NICNAME:{nic}";
 
-    public static string BuildPasswordArguments(string account, string credential) =>
-        $"AccountPasswordSet {account} /PASSWORD:{credential} /TYPE:radius";
+    public static string BuildPasswordArguments(string account) =>
+        $"AccountPasswordSet {account} /TYPE:radius";
 
-    public static string BuildNetshArguments(string adapterDisplayName, string address, string mask, string gateway) =>
-        $"interface ip set address name=\"{adapterDisplayName}\" static {address} {mask} {gateway} 1";
+    public static string BuildNetshArguments(string adapterDisplayName, string address, string mask) =>
+        $"interface ipv4 set address name=\"{adapterDisplayName}\" source=static address={address} mask={mask} gateway=none store=persistent";
 
     private async Task EnsureClientServiceAsync(CancellationToken cancellationToken)
     {
@@ -185,7 +183,10 @@ public sealed class SoftEtherTunnelManager(
 
     private async Task SetPasswordAsync(string credential, CancellationToken cancellationToken)
     {
-        var result = await RunVpnCmdAsync(BuildPasswordArguments(AccountName, credential), cancellationToken);
+        // Omitting /PASSWORD makes vpncmd prompt for the password. Feed it over
+        // redirected stdin so the credential never appears in the process command line.
+        var result = await RunVpnCmdWithInputAsync(
+            BuildPasswordArguments(AccountName), credential, cancellationToken);
         if (result.ExitCode != 0)
         {
             throw new InvalidOperationException("AccountPasswordSet failed.");
@@ -228,7 +229,7 @@ public sealed class SoftEtherTunnelManager(
     {
         var result = await RunAsync(
             "netsh.exe",
-            BuildNetshArguments(AdapterDisplayName, address, SubnetMask, Gateway),
+            BuildNetshArguments(AdapterDisplayName, address, SubnetMask),
             cancellationToken);
         if (result.ExitCode != 0)
         {
@@ -239,7 +240,12 @@ public sealed class SoftEtherTunnelManager(
     private async Task<CommandResult> RunVpnCmdAsync(string command, CancellationToken cancellationToken) =>
         await RunAsync(VpnCmdPath, $"/client localhost /cmd {command}", cancellationToken);
 
-    internal static async Task<CommandResult> RunAsync(string fileName, string arguments, CancellationToken cancellationToken)
+    private async Task<CommandResult> RunVpnCmdWithInputAsync(
+        string command, string standardInput, CancellationToken cancellationToken) =>
+        await RunAsync(VpnCmdPath, $"/client localhost /cmd {command}", cancellationToken, standardInput);
+
+    internal static async Task<CommandResult> RunAsync(
+        string fileName, string arguments, CancellationToken cancellationToken, string? standardInput = null)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(CommandTimeout);
@@ -248,6 +254,7 @@ public sealed class SoftEtherTunnelManager(
         {
             StartInfo = new ProcessStartInfo(fileName, arguments)
             {
+                RedirectStandardInput = true,
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
                 UseShellExecute = false,
@@ -258,6 +265,12 @@ public sealed class SoftEtherTunnelManager(
         process.Start();
         var stdout = process.StandardOutput.ReadToEndAsync(cancellationToken);
         var stderr = process.StandardError.ReadToEndAsync(cancellationToken);
+
+        if (standardInput is not null)
+        {
+            await process.StandardInput.WriteLineAsync(standardInput.AsMemory(), cancellationToken);
+        }
+        process.StandardInput.Close();
         try
         {
             await process.WaitForExitAsync(timeout.Token);

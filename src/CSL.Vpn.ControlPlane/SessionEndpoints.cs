@@ -30,6 +30,11 @@ public static class SessionEndpoints
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
 
+        if (!await LockActiveDeviceAsync(connection, transaction, device.DeviceId, cancellationToken))
+        {
+            return Unauthorized();
+        }
+
         await using (var touch = new NpgsqlCommand(
             "UPDATE devices SET last_seen_at = now() WHERE id = @id", connection, transaction))
         {
@@ -78,10 +83,19 @@ public static class SessionEndpoints
             return Unauthorized();
         }
 
-        await using var command = dataSource.CreateCommand(
-            "UPDATE sessions SET ended_at = now() WHERE device_id = @id AND ended_at IS NULL");
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+        if (!await LockActiveDeviceAsync(connection, transaction, device.DeviceId, cancellationToken))
+        {
+            return Unauthorized();
+        }
+
+        await using var command = new NpgsqlCommand(
+            "UPDATE sessions SET ended_at = now() WHERE device_id = @id AND ended_at IS NULL",
+            connection, transaction);
         command.Parameters.AddWithValue("id", device.DeviceId);
         await command.ExecuteNonQueryAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
 
         return Results.Ok(new { status = "disconnected" });
     }
@@ -124,6 +138,22 @@ public static class SessionEndpoints
             lastSeenAt,
             address,
             sessionActive));
+    }
+
+    // The same row lock is taken by DeviceMaintenance.RevokeDeviceAsync.
+    // Whichever operation obtains it first completes atomically; a heartbeat
+    // can never recreate a session after a committed revocation.
+    private static async Task<bool> LockActiveDeviceAsync(
+        NpgsqlConnection connection,
+        NpgsqlTransaction transaction,
+        Guid deviceId,
+        CancellationToken cancellationToken)
+    {
+        await using var command = new NpgsqlCommand(
+            "SELECT revoked_at FROM devices WHERE id = @id FOR UPDATE", connection, transaction);
+        command.Parameters.AddWithValue("id", deviceId);
+        var revokedAt = await command.ExecuteScalarAsync(cancellationToken);
+        return revokedAt is DBNull;
     }
 
     private static IResult Unauthorized() =>

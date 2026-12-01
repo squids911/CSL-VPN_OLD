@@ -3,6 +3,7 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
 using CslVpn.Shared.Contracts;
+using Npgsql;
 using Xunit;
 
 namespace CSL.Vpn.IntegrationTests;
@@ -64,6 +65,41 @@ public sealed class EnrollmentFlowTests(ApiFixture fixture)
         using var afterRevoke = await client.SendAsync(
             BearerRequest(HttpMethod.Post, "/session/heartbeat", enroll.Credential));
         Assert.Equal(HttpStatusCode.Unauthorized, afterRevoke.StatusCode);
+    }
+
+
+    [Fact]
+    public async Task Concurrent_heartbeat_and_revocation_never_leave_an_active_session()
+    {
+        using var client = fixture.CreateClient();
+        var deviceId = Guid.NewGuid();
+        var enroll = await PostAsync<EnrollResponse>(
+            client, "/enroll",
+            new EnrollRequest(await CreateCodeAsync(client), "revoke-race", deviceId));
+
+        using var heartbeat = BearerRequest(HttpMethod.Post, "/session/heartbeat", enroll.Credential);
+        using var revoke = AdminRequest(HttpMethod.Post, $"/admin/devices/{deviceId}/revoke");
+
+        var heartbeatTask = client.SendAsync(heartbeat);
+        var revokeTask = client.SendAsync(revoke);
+        using var heartbeatResponse = await heartbeatTask;
+        using var revokeResponse = await revokeTask;
+
+        Assert.Contains(heartbeatResponse.StatusCode, new[] { HttpStatusCode.OK, HttpStatusCode.Unauthorized });
+        Assert.True(revokeResponse.IsSuccessStatusCode);
+
+        await using var dataSource = NpgsqlDataSource.Create(ApiFixture.ConnectionString);
+        await using var command = dataSource.CreateCommand("""
+            SELECT d.revoked_at IS NOT NULL,
+                   (SELECT count(*) FROM sessions s
+                    WHERE s.device_id = d.id AND s.ended_at IS NULL)
+            FROM devices d WHERE d.id = @id
+            """);
+        command.Parameters.AddWithValue("id", deviceId);
+        await using var reader = await command.ExecuteReaderAsync();
+        Assert.True(await reader.ReadAsync());
+        Assert.True(reader.GetBoolean(0));
+        Assert.Equal(0L, reader.GetInt64(1));
     }
 
     [Fact]

@@ -30,6 +30,11 @@ services:
       ConnectionStrings__Postgres: 'Host=db;Port=5432;Database=${POSTGRES_DB};Username=${POSTGRES_USER};Password=${POSTGRES_PASSWORD};Timeout=5;Command Timeout=10'
       AdminApiKey: ${ADMIN_API_KEY:?Set ADMIN_API_KEY in deploy/.env}
       Radius__SharedSecret: ${RADIUS_SHARED_SECRET:?Set RADIUS_SHARED_SECRET in deploy/.env}
+      SoftEther__Enabled: ${SOFTETHER_IP_BINDING_ENABLED:-false}
+      SoftEther__ApiUrl: ${SOFTETHER_API_URL:-https://10.254.100.252:443/api/}
+      SoftEther__HubName: ${SOFTETHER_HUB_NAME:-CSL}
+      SoftEther__AdminPassword: ${SOFTETHER_ADMIN_PASSWORD:-}
+      RateLimiting__TrustedProxyIp: ${TRUSTED_PROXY_IP:-10.254.100.251}
     depends_on:
       db:
         condition: service_healthy
