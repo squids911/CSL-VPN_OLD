@@ -6,6 +6,7 @@ using CSL.Vpn.ControlPlane.Security;
 using CslVpn.Shared.Contracts;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
+using Npgsql;
 
 namespace CSL.Vpn.IntegrationTests;
 
@@ -18,11 +19,13 @@ namespace CSL.Vpn.IntegrationTests;
 public sealed class RadiusTests(ApiFixture fixture)
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+    private const string NetworkPassword = "Radius-test-network-password-2026!";
 
     [Fact]
     public async Task Enrolled_device_is_accepted_and_revoked_device_is_rejected()
     {
         using var client = fixture.CreateClient();
+        await EnsureNetworkPasswordAsync();
         var enroll = await EnrollAsync(client, $"radius-{Guid.NewGuid():N}");
 
         // Valid credential -> Access-Accept.
@@ -53,17 +56,26 @@ public sealed class RadiusTests(ApiFixture fixture)
 
     private async Task<EnrollResponse> EnrollAsync(HttpClient client, string displayName)
     {
-        using var codeRequest = new HttpRequestMessage(HttpMethod.Post, "/admin/enrollment-codes");
-        codeRequest.Headers.Add("X-Admin-Key", ApiFixture.AdminKey);
-        using var codeResponse = await client.SendAsync(codeRequest);
-        codeResponse.EnsureSuccessStatusCode();
-        using var document = JsonDocument.Parse(await codeResponse.Content.ReadAsStringAsync());
-        var code = document.RootElement.GetProperty("code").GetString()!;
-
         using var enrollResponse = await client.PostAsJsonAsync(
-            "/enroll", new EnrollRequest(code, displayName, null), JsonOptions);
+            "/enroll", new EnrollRequest(NetworkPassword, displayName, Guid.NewGuid()), JsonOptions);
         enrollResponse.EnsureSuccessStatusCode();
         return (await enrollResponse.Content.ReadFromJsonAsync<EnrollResponse>(JsonOptions))!;
+    }
+
+    private static async Task EnsureNetworkPasswordAsync()
+    {
+        await using var dataSource = NpgsqlDataSource.Create(ApiFixture.ConnectionString);
+        var (salt, hash) = NetworkPasswordService.CreateVerifier(NetworkPassword);
+        await using var command = dataSource.CreateCommand("""
+            INSERT INTO network_settings (id, password_salt, password_hash)
+            VALUES (1, @salt, @hash)
+            ON CONFLICT (id) DO UPDATE SET password_salt = EXCLUDED.password_salt,
+                                           password_hash = EXCLUDED.password_hash,
+                                           password_updated_at = now()
+            """);
+        command.Parameters.AddWithValue("salt", salt);
+        command.Parameters.AddWithValue("hash", hash);
+        await command.ExecuteNonQueryAsync();
     }
 
     private async Task<byte> SendRequestAsync(string username, string password)
