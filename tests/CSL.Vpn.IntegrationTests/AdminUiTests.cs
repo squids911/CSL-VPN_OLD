@@ -9,8 +9,8 @@ using Xunit;
 namespace CSL.Vpn.IntegrationTests;
 
 /// <summary>
-/// The operator UI at /admin/ui: cookie login, CSRF enforcement, code
-/// creation, revocation — verified end to end against the real API and DB.
+/// The operator UI at /admin/ui: cookie login, CSRF enforcement, network
+/// password configuration, device management and revocation — tested end to end.
 /// </summary>
 [Collection(ApiCollection.Name)]
 public sealed class AdminUiTests(ApiFixture fixture)
