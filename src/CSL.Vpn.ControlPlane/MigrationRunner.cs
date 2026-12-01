@@ -51,7 +51,10 @@ public static class MigrationRunner
             var applied = await LoadAppliedAsync(connection, cancellationToken);
             if (applied.Count == 0)
             {
-                await ApplyBaselineIfLegacyAsync(connection, applied, logger, cancellationToken);
+                await using var baselineTransaction = await connection.BeginTransactionAsync(cancellationToken);
+                await ApplyBaselineIfLegacyAsync(
+                    connection, baselineTransaction, applied, logger, cancellationToken);
+                await baselineTransaction.CommitAsync(cancellationToken);
             }
 
             foreach (var (name, sql) in migrations)
@@ -130,43 +133,54 @@ public static class MigrationRunner
     }
 
     private static async Task ApplyBaselineIfLegacyAsync(
-        NpgsqlConnection connection, HashSet<string> applied, ILogger logger, CancellationToken cancellationToken)
+        NpgsqlConnection connection,
+        NpgsqlTransaction transaction,
+        HashSet<string> applied,
+        ILogger logger,
+        CancellationToken cancellationToken)
     {
         var devicesExists = await ScalarAsync<bool>(
-            connection, "SELECT to_regclass('public.devices') IS NOT NULL", cancellationToken);
+            connection, transaction, "SELECT to_regclass('public.devices') IS NOT NULL", cancellationToken);
         if (!devicesExists)
         {
             return; // Fresh database: every migration runs normally.
         }
 
-        await MarkAppliedAsync(connection, applied, "0001_initial.sql", cancellationToken);
+        await MarkAppliedAsync(connection, transaction, applied, "0001_initial.sql", cancellationToken);
         logger.LogInformation("Baseline: existing database detected, recorded 0001_initial.sql as applied.");
 
         var gatewayGone = await ScalarAsync<bool>(
-            connection,
+            connection, transaction,
             "SELECT NOT EXISTS (SELECT 1 FROM address_pool WHERE address = '10.255.0.1')",
             cancellationToken);
         if (gatewayGone)
         {
-            await MarkAppliedAsync(connection, applied, "0002_exclude_gateway.sql", cancellationToken);
+            await MarkAppliedAsync(connection, transaction, applied, "0002_exclude_gateway.sql", cancellationToken);
             logger.LogInformation("Baseline: gateway address already excluded, recorded 0002_exclude_gateway.sql as applied.");
         }
     }
 
     private static async Task MarkAppliedAsync(
-        NpgsqlConnection connection, HashSet<string> applied, string name, CancellationToken cancellationToken)
+        NpgsqlConnection connection,
+        NpgsqlTransaction transaction,
+        HashSet<string> applied,
+        string name,
+        CancellationToken cancellationToken)
     {
         await using var command = new NpgsqlCommand(
-            "INSERT INTO schema_migrations (name) VALUES (@name) ON CONFLICT DO NOTHING", connection);
+            "INSERT INTO schema_migrations (name) VALUES (@name) ON CONFLICT DO NOTHING", connection, transaction);
         command.Parameters.AddWithValue("name", name);
         await command.ExecuteNonQueryAsync(cancellationToken);
         applied.Add(name);
     }
 
     private static async Task<T> ScalarAsync<T>(
-        NpgsqlConnection connection, string sql, CancellationToken cancellationToken)
+        NpgsqlConnection connection,
+        NpgsqlTransaction transaction,
+        string sql,
+        CancellationToken cancellationToken)
     {
-        await using var command = new NpgsqlCommand(sql, connection);
+        await using var command = new NpgsqlCommand(sql, connection, transaction);
         return (T)(await command.ExecuteScalarAsync(cancellationToken))!;
     }
 
