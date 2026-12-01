@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using CslVpn.Shared.Contracts;
+using CSL.Vpn.ControlPlane;
 using Npgsql;
 using Microsoft.AspNetCore.Http;
 using Xunit;
