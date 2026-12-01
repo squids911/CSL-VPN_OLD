@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Logging.Abstractions;
 using Npgsql;
 using Xunit;
 
@@ -11,6 +12,33 @@ namespace CSL.Vpn.IntegrationTests;
 [Collection(ApiCollection.Name)]
 public sealed class MigrationRunnerTests(ApiFixture fixture)
 {
+
+    [Fact]
+    public async Task Concurrent_migration_runs_are_serialized_and_idempotent()
+    {
+        await using var first = NpgsqlDataSource.Create(ApiFixture.ConnectionString);
+        await using var second = NpgsqlDataSource.Create(ApiFixture.ConnectionString);
+
+        await Task.WhenAll(
+            MigrationRunner.ApplyAsync(first, NullLogger.Instance),
+            MigrationRunner.ApplyAsync(second, NullLogger.Instance));
+
+        await using var command = first.CreateCommand(
+            "SELECT name, count(*) FROM schema_migrations GROUP BY name ORDER BY name");
+        await using var reader = await command.ExecuteReaderAsync();
+        var rows = new List<(string Name, long Count)>();
+        while (await reader.ReadAsync())
+        {
+            rows.Add((reader.GetString(0), reader.GetInt64(1)));
+        }
+
+        Assert.Equal(new[]
+        {
+            ("0001_initial.sql", 1L),
+            ("0002_exclude_gateway.sql", 1L),
+        }, rows);
+    }
+
     [Fact]
     public async Task All_embedded_migrations_are_applied_and_recorded()
     {
