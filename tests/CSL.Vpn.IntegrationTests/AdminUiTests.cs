@@ -53,11 +53,12 @@ public sealed class AdminUiTests(ApiFixture fixture)
         var dashboard = await GetStringAsync(client, "/admin/ui/", cookie);
         Assert.Contains("Devices", dashboard);
         Assert.Contains("Network password", dashboard);
+        Assert.Contains("Server updates", dashboard);
         Assert.DoesNotContain("Enrollment codes", dashboard);
         var csrf = CsrfField.Match(dashboard).Groups[1].Value;
         Assert.False(string.IsNullOrEmpty(csrf));
 
-        const string networkPassword = "UI-test-network-password-2026!";
+        const string networkPassword = "Short8!x";
         using (var noCsrf = await client.SendAsync(WithCookie(
             new HttpRequestMessage(HttpMethod.Post, "/admin/ui/network-password")
             {
