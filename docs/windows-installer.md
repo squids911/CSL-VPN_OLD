@@ -29,12 +29,12 @@ The build downloads the SoftEther client from the official SoftEther download mi
 Install .NET 10 SDK, 7-Zip, and Inno Setup 6, then run from the repository root:
 
 ~~~powershell
-./packaging/Build-Bundle.ps1 -Version 0.1.0
+./packaging/Build-Bundle.ps1 -Version 1.0.0
 ~~~
 
 Output:
 
-- packaging/out/CSL-VPN-Setup-0.1.0.exe
+- packaging/out/CSL-VPN-Setup-1.0.0.exe
 - packaging/out/SHA256SUMS.txt
 
 The build pins the upstream SoftEther package filename and release. Update the version and download URL together when deliberately upgrading SoftEther.
@@ -45,7 +45,7 @@ CI builds the actual installer and verifies the output size and checksums. A suc
 
 1. both services start automatically as LocalSystem;
 2. the tray can read the status file as a standard user;
-3. enrollment succeeds and the one-time code is removed;
+3. the tray accepts the network password and the server automatically registers the device, assigns a static IP, and returns a per-device credential;
 4. SoftEther creates the CSLVPN adapter and connects to the CSL hub;
 5. the VPN adapter receives the assigned /22 address and has no default gateway;
 6. reconnect after network loss and reboot works;
