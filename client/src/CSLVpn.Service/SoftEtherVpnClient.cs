@@ -56,6 +56,7 @@ public sealed class SoftEtherVpnClient(IConfiguration configuration, ILogger<Sof
         await RunAsync([$"AccountPasswordSet \"{ConnectionName}\" /PASSWORD:{password} /TYPE:standard"], cancellationToken);
         await RunAsync([$"NicSetSetting {AdapterName} /MAC:{vpnMac}", $"NicEnable {AdapterName}"], cancellationToken);
         await RunAsync([$"AccountDetailSet \"{ConnectionName}\" /DISABLEUDP:{(transport == "tcp" ? "yes" : "no")}", $"AccountRetrySet \"{ConnectionName}\" /NUM:999 /INTERVAL:15", $"AccountConnect \"{ConnectionName}\""], cancellationToken);
+        await WaitForConnectionAsync(cancellationToken);
 
         await ConfigureIPv4Async(vpnIp, cancellationToken);
         await VerifyAdapterAsync(vpnIp, cancellationToken);
@@ -75,6 +76,23 @@ public sealed class SoftEtherVpnClient(IConfiguration configuration, ILogger<Sof
         {
             logger.LogWarning(ex, "SoftEther disconnect command did not complete cleanly");
         }
+    }
+
+
+    private async Task WaitForConnectionAsync(CancellationToken cancellationToken)
+    {
+        var deadline = DateTimeOffset.UtcNow.AddSeconds(60);
+        string lastStatus = "not queried";
+        while (DateTimeOffset.UtcNow < deadline)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            lastStatus = await RunAsync([$"AccountStatusGet \"{ConnectionName}\""], cancellationToken);
+            if (lastStatus.Contains("Connection Completed (Session Established)", StringComparison.OrdinalIgnoreCase) ||
+                lastStatus.Contains("Connection Established (Session Established)", StringComparison.OrdinalIgnoreCase))
+                return;
+            await Task.Delay(TimeSpan.FromSeconds(3), cancellationToken);
+        }
+        throw new TimeoutException("SoftEther did not establish a VPN session within 60 seconds. Last status: " + SanitizeOutput(lastStatus));
     }
 
     private async Task RunAsync(string[] commands, CancellationToken cancellationToken)
