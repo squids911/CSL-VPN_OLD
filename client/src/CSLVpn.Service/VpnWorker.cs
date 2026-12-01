@@ -69,9 +69,10 @@ public sealed class VpnWorker(
         ValidateSoftEtherCredentials(identity, credentials);
 
         var lease = await api.StartSessionAsync(identity.DeviceCredential, VpnProtocol.SoftEther, transport, stoppingToken);
-        var connected = false;
+        var connectAttempted = false;
         try
         {
+            connectAttempted = true;
             await softEther.ConnectAsync(
                 vpnHost,
                 port,
@@ -81,8 +82,6 @@ public sealed class VpnWorker(
                 credentials.Password,
                 transport == TransportMode.Tcp ? "tcp" : "udp",
                 stoppingToken);
-            connected = true;
-
             logger.LogInformation(
                 "CSL VPN data plane is connected for device {DeviceId}; address {VpnIPv4}; transport profile {Transport}",
                 profile.DeviceId,
@@ -95,7 +94,7 @@ public sealed class VpnWorker(
         }
         finally
         {
-            if (connected)
+            if (connectAttempted)
                 await softEther.DisconnectAsync(CancellationToken.None);
             try
             {
