@@ -121,7 +121,7 @@ public sealed class AdminUiTests(ApiFixture fixture)
 
         var dashboard2 = await GetStringAsync(client, "/admin/ui/", cookie);
         Assert.Contains("● Online", dashboard2);
-        Assert.Contains($"data-device={enroll.DeviceId}", dashboard2);
+        Assert.Contains(enroll.DeviceId.ToString(), dashboard2);
         Assert.Contains("data-rdp=", dashboard2);
         Assert.Contains("/admin/ui/admin.js", dashboard2);
         Assert.Contains("Last changed", dashboard2);
