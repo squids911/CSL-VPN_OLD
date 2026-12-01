@@ -21,7 +21,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
 
     public TrayApplicationContext()
     {
-        _status = new ToolStripMenuItem("Статус: не подключён") { Enabled = false };
+        _status = new ToolStripMenuItem("Подключением управляет служба CSL VPN") { Enabled = false };
         var menu = new ContextMenuStrip();
         menu.Items.Add(_status);
         menu.Items.Add(new ToolStripSeparator());
@@ -41,7 +41,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
     private static void ShowAbout()
     {
         MessageBox.Show(
-            "CSL VPN Client\nКлиентская оболочка разработки. Подключение будет доступно после интеграции движков и службы управления.",
+            "CSL VPN Client\nCSL VPN автоматически управляет подключением через системную службу. Подробная индикация состояния и настройки будут добавлены в следующем обновлении.",
             "CSL VPN",
             MessageBoxButtons.OK,
             MessageBoxIcon.Information);
