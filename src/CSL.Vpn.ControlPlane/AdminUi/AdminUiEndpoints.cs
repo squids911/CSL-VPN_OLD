@@ -331,7 +331,7 @@ public static class AdminUiEndpoints
               <label>Confirm <input type="password" name="confirmPassword" minlength="12" maxlength="256" required autocomplete="new-password"></label>
               <button type="submit">Save network password</button>
             </form>
-            <p class="muted">Used only to enroll new or reinstalled devices. Stored as a PBKDF2-SHA256 verifier; never displayed again.</p>
+            <p class="muted">Used only to enroll new devices. Stored as a PBKDF2-SHA256 verifier; never displayed again.</p>
             <form method="post" action="/admin/ui/logout" class="inline"><input type="hidden" name="csrf" value="{csrf}"><button type="submit">Sign out</button></form>
             """);
         return Page("CSL VPN — admin", body.ToString());
