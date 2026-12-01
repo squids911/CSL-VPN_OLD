@@ -29,6 +29,11 @@ public static class AdminUiEndpoints
             .AddEndpointFilter(AuthFilter).AddEndpointFilter(CsrfFilter);
         ui.MapPost("/devices/{deviceId:guid}/revoke", RevokeAsync)
             .AddEndpointFilter(AuthFilter).AddEndpointFilter(CsrfFilter);
+        ui.MapPost("/devices/{deviceId:guid}/name", RenameAsync)
+            .AddEndpointFilter(AuthFilter).AddEndpointFilter(CsrfFilter);
+        ui.MapGet("/devices/{deviceId:guid}/rdp", DownloadRdpAsync).AddEndpointFilter(AuthFilter);
+        ui.MapGet("/devices/{deviceId:guid}/logs", DeviceLogsAsync).AddEndpointFilter(AuthFilter);
+        ui.MapGet("/admin.js", () => Results.Text(AdminScript, "application/javascript; charset=utf-8"));
     }
 
     // ---- handlers ----
@@ -109,6 +114,116 @@ public static class AdminUiEndpoints
         return Results.Redirect("/admin/ui/");
     }
 
+    private static async Task<IResult> RenameAsync(
+        Guid deviceId, HttpContext http, NpgsqlDataSource dataSource, CancellationToken cancellationToken)
+    {
+        var form = await http.Request.ReadFormAsync(cancellationToken);
+        var name = form["displayName"].ToString().Trim();
+        if (name.Length is 0 or > 100)
+            return Results.BadRequest("Display name must contain 1–100 characters.");
+
+        await using var command = dataSource.CreateCommand(
+            "UPDATE devices SET display_name = @name WHERE id = @id AND revoked_at IS NULL");
+        command.Parameters.AddWithValue("name", name);
+        command.Parameters.AddWithValue("id", deviceId);
+        try
+        {
+            var changed = await command.ExecuteNonQueryAsync(cancellationToken);
+            if (changed == 0) return Results.NotFound();
+        }
+        catch (PostgresException exception) when (exception.SqlState == PostgresErrorCodes.UniqueViolation)
+        {
+            return Results.Conflict("A device with this display name already exists.");
+        }
+
+        return Results.Redirect("/admin/ui/");
+    }
+
+    private static async Task<IResult> DownloadRdpAsync(
+        Guid deviceId, NpgsqlDataSource dataSource, CancellationToken cancellationToken)
+    {
+        await using var command = dataSource.CreateCommand("""
+            SELECT host(a.address) FROM devices d
+            JOIN address_pool a ON a.reserved_by = d.id
+            WHERE d.id = @id AND d.revoked_at IS NULL
+            """);
+        command.Parameters.AddWithValue("id", deviceId);
+        var address = (string?)await command.ExecuteScalarAsync(cancellationToken);
+        if (!System.Net.IPAddress.TryParse(address, out var parsed)
+            || parsed.AddressFamily != System.Net.Sockets.AddressFamily.InterNetwork)
+            return Results.NotFound();
+
+        var content = Encoding.UTF8.GetBytes(
+            $"full address:s:{parsed}\r\nprompt for credentials:i:1\nadministrative session:i:0\n");
+        return Results.File(content, "application/x-rdp", $"CSL-VPN-{parsed}.rdp");
+    }
+
+    private static async Task<IResult> DeviceLogsAsync(
+        Guid deviceId, HttpContext http, IConfiguration configuration,
+        NpgsqlDataSource dataSource, CancellationToken cancellationToken)
+    {
+        await using var command = dataSource.CreateCommand("""
+            SELECT d.display_name, s.started_at, s.last_heartbeat, s.ended_at
+            FROM devices d LEFT JOIN sessions s ON s.device_id = d.id
+            WHERE d.id = @id
+            ORDER BY s.started_at DESC NULLS LAST
+            LIMIT 200
+            """);
+        command.Parameters.AddWithValue("id", deviceId);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        if (!await reader.ReadAsync(cancellationToken)) return Results.NotFound();
+
+        var name = reader.GetString(0);
+        var body = new StringBuilder($"<h2>Connection logs — {E(name)}</h2><p><a href=\"/admin/ui/\">Back to devices</a></p>");
+        body.Append("<table><tr><th>Session started (UTC)</th><th>Last heartbeat (UTC)</th><th>Disconnected (UTC)</th></tr>");
+        do
+        {
+            if (await reader.IsDBNullAsync(1, cancellationToken))
+            {
+                body.Append("<tr><td colspan=\"3\">No connection history yet.</td></tr>");
+                break;
+            }
+            var started = reader.GetFieldValue<DateTimeOffset>(1);
+            var heartbeat = reader.GetFieldValue<DateTimeOffset>(2);
+            var ended = await reader.IsDBNullAsync(3, cancellationToken) ? (DateTimeOffset?)null : reader.GetFieldValue<DateTimeOffset>(3);
+            body.Append($"<tr><td>{Fmt(started)}</td><td>{Fmt(heartbeat)}</td><td>{Fmt(ended)}</td></tr>");
+        } while (await reader.ReadAsync(cancellationToken));
+        body.Append("</table><p class=\"muted\">These are control-plane session events and heartbeat timestamps, not raw Windows Event Viewer logs.</p>");
+        return Page("CSL VPN — device logs", body.ToString());
+    }
+
+    private const string AdminScript = """
+    (() => {
+      let menu;
+      document.addEventListener('contextmenu', event => {
+        const row = event.target.closest('tr[data-device]');
+        if (!row) return;
+        event.preventDefault();
+        menu?.remove();
+        menu = document.createElement('div');
+        menu.className = 'context-menu';
+        const actions = [
+          ['Copy IP', async () => { if (row.dataset.ip) await navigator.clipboard.writeText(row.dataset.ip); }],
+          ['Connect via RDP', () => { if (row.dataset.ip) location.href = row.dataset.rdp; }],
+          ['View logs', () => { location.href = row.dataset.logs; }]
+        ];
+        for (const [label, action] of actions) {
+          const item = document.createElement('button');
+          item.type = 'button'; item.textContent = label;
+          item.addEventListener('click', () => { action(); menu?.remove(); });
+          menu.append(item);
+        }
+        document.body.append(menu);
+        const x = Math.min(event.clientX, innerWidth - menu.offsetWidth - 8);
+        const y = Math.min(event.clientY, innerHeight - menu.offsetHeight - 8);
+        menu.style.left = Math.max(8, x) + 'px';
+        menu.style.top = Math.max(8, y) + 'px';
+      });
+      document.addEventListener('click', () => menu?.remove());
+      document.addEventListener('keydown', event => { if (event.key === 'Escape') menu?.remove(); });
+    })();
+    """;
+
     // ---- filters ----
 
     private static ValueTask<object?> AuthFilter(EndpointFilterInvocationContext context, EndpointFilterDelegate next)
@@ -161,12 +276,15 @@ public static class AdminUiEndpoints
         body.Append($"""
             <h2>Devices ({devices.Count})</h2>
             <table>
-              <tr><th>Name</th><th>Address</th><th>Session</th><th>Last seen (UTC)</th><th>Enrolled (UTC)</th><th>Status</th><th></th></tr>
+              <tr><th>Name (right-click for actions)</th><th>IP address</th><th>Session</th><th>Last seen (UTC)</th><th>Enrolled (UTC)</th><th>Status</th><th></th></tr>
             """);
         foreach (var device in devices)
         {
+            var online = device.RevokedAt is null
+                && device.LastSeenAt is not null
+                && device.LastSeenAt >= DateTimeOffset.UtcNow.AddMinutes(-2);
             var status = device.RevokedAt is not null ? "<span class=\"bad\">revoked</span>"
-                : device.SessionActive ? "<span class=\"ok\">active</span>" : "idle";
+                : online ? "<span class=\"ok\">● Online</span>" : "<span class=\"offline\">● Offline</span>";
             var revoke = device.RevokedAt is null
                 ? $"""
                     <form method="post" action="/admin/ui/devices/{device.DeviceId}/revoke" style="display:inline">
@@ -175,11 +293,23 @@ public static class AdminUiEndpoints
                     </form>
                     """
                 : string.Empty;
+            var rename = device.RevokedAt is null
+                ? $"""
+                    <form method="post" action="/admin/ui/devices/{device.DeviceId}/name" class="rename">
+                      <input type="hidden" name="csrf" value="{csrf}">
+                      <input name="displayName" value="{E(device.DisplayName)}" maxlength="100" required aria-label="Device display name">
+                      <button type="submit">Save</button>
+                    </form>
+                    """
+                : E(device.DisplayName);
             body.Append($"""
-                <tr>
-                  <td>{E(device.DisplayName)}</td>
+                <tr data-device="{device.DeviceId}"
+                    data-ip="{E(device.Address ?? "")}"
+                    data-rdp="/admin/ui/devices/{device.DeviceId}/rdp"
+                    data-logs="/admin/ui/devices/{device.DeviceId}/logs">
+                  <td>{rename}</td>
                   <td><code>{E(device.Address ?? "—")}</code></td>
-                  <td>{(device.SessionActive ? "active" : "—")}</td>
+                  <td>{(device.SessionActive ? "session" : "—")}</td>
                   <td>{Fmt(device.LastSeenAt)}</td>
                   <td>{Fmt(device.EnrolledAt)}</td>
                   <td>{status}</td>
@@ -221,7 +351,6 @@ public static class AdminUiEndpoints
             FROM devices d
             LEFT JOIN address_pool a ON a.reserved_by = d.id
             ORDER BY d.enrolled_at DESC
-            LIMIT 100
             """);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         while (await reader.ReadAsync(cancellationToken))
@@ -299,12 +428,18 @@ public static class AdminUiEndpoints
                 button { padding: .35rem .8rem; }
                 .danger { background: #a01818; color: #fff; border: 0; cursor: pointer; }
                 form.inline { margin: .5rem 0 1rem; }
-                input[type=password], input[type=number] { padding: .35rem; }
+                input[type=password], input[type=number], .rename input { padding: .35rem; max-width: 13rem; }
+                .offline { color: #777; }
+                .rename { display: flex; gap: .3rem; align-items: center; }
+                .context-menu { position: fixed; z-index: 9999; display: grid; min-width: 170px; padding: .3rem; background: white; border: 1px solid #999; box-shadow: 0 4px 16px #0003; }
+                .context-menu button { text-align: left; border: 0; background: transparent; padding: .55rem .7rem; cursor: pointer; }
+                .context-menu button:hover { background: #eee; }
               </style>
             </head>
             <body>
               <h1>CSL VPN</h1>
               {{body}}
+              <script src="/admin/ui/admin.js" defer></script>
               <hr>
               <form method="post" action="/admin/ui/logout" class="inline"><button type="submit">Sign out</button></form>
             </body>
@@ -323,7 +458,7 @@ public static class AdminUiEndpoints
     private static async Task SecurityHeadersAsync(HttpContext context, Func<Task> next)
     {
         context.Response.Headers.ContentSecurityPolicy =
-            "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'";
+            "default-src 'none'; style-src 'unsafe-inline'; script-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'";
         context.Response.Headers.XContentTypeOptions = "nosniff";
         context.Response.Headers.XFrameOptions = "DENY";
         context.Response.Headers.CacheControl = "no-store";
