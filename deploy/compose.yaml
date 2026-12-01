@@ -35,6 +35,8 @@ services:
       SoftEther__HubName: ${SOFTETHER_HUB_NAME:-CSL}
       SoftEther__AdminPassword: ${SOFTETHER_ADMIN_PASSWORD:-}
       RateLimiting__TrustedProxyIp: ${TRUSTED_PROXY_IP:-10.254.100.251}
+      Updater__RequestPath: /var/lib/csl-vpn-updater/request
+      Updater__StatePath: /var/lib/csl-vpn-updater/status.json
     depends_on:
       db:
         condition: service_healthy
@@ -42,6 +44,8 @@ services:
       - '${API_BIND_ADDRESS:-10.254.100.252}:${API_PORT:-8088}:8080'
       # RADIUS auth facade: SoftEther runs on this host, so loopback only.
       - '127.0.0.1:${RADIUS_PORT:-1812}:1812/udp'
+    volumes:
+      - /var/lib/csl-vpn-updater/api:/var/lib/csl-vpn-updater
     security_opt:
       - no-new-privileges:true
     cap_drop:

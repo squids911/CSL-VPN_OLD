@@ -35,7 +35,7 @@ internal static class NetworkPasswordPipe
             await server.WaitForConnectionAsync(timeoutSource.Token);
             using var reader = new StreamReader(server, Encoding.UTF8, detectEncodingFromByteOrderMarks: false, leaveOpen: true);
             var password = await reader.ReadLineAsync(timeoutSource.Token);
-            return password is { Length: >= 12 and <= 256 } && !password.Any(char.IsControl)
+            return password is { Length: >= 8 and <= 256 } && !password.Any(char.IsControl)
                 ? password
                 : null;
         }

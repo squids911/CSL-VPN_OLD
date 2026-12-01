@@ -1,0 +1,10 @@
+[Unit]
+Description=CSL VPN server update from GitHub Releases
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+ExecStart=/opt/csl-vpn/deploy/update-server.sh
+TimeoutStartSec=45min

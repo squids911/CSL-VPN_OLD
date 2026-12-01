@@ -21,6 +21,7 @@ $agentArgs = @('publish', (Join-Path $repo 'src/CSL.Vpn.WindowsService/CSL.Vpn.W
     '-p:DebugType=None', '-p:DebugSymbols=false', '--output', (Join-Path $stage 'agent'))
 & dotnet @agentArgs
 if ($LASTEXITCODE -ne 0) { throw 'Windows Service publish failed.' }
+Set-Content -Path (Join-Path $stage 'agent/version.txt') -Value $Version -Encoding ascii
 
 $trayArgs = @('publish', (Join-Path $repo 'src/CSL.Vpn.WindowsTray/CSL.Vpn.WindowsTray.csproj'),
     '--configuration', 'Release', '--runtime', 'win-x64', '--self-contained', 'true',

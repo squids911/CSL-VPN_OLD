@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text;
+using System.Text.Json;
 using CSL.Vpn.ControlPlane.Security;
 using Npgsql;
 
@@ -26,6 +27,8 @@ public static class AdminUiEndpoints
 
         ui.MapGet("/", DashboardAsync).AddEndpointFilter(AuthFilter);
         ui.MapPost("/network-password", SetNetworkPasswordAsync)
+            .AddEndpointFilter(AuthFilter).AddEndpointFilter(CsrfFilter);
+        ui.MapPost("/update", RequestServerUpdateAsync)
             .AddEndpointFilter(AuthFilter).AddEndpointFilter(CsrfFilter);
         ui.MapPost("/devices/{deviceId:guid}/revoke", RevokeAsync)
             .AddEndpointFilter(AuthFilter).AddEndpointFilter(CsrfFilter);
@@ -79,14 +82,39 @@ public static class AdminUiEndpoints
         return await RenderDashboardAsync(http, configuration, dataSource, null, cancellationToken);
     }
 
+    private static async Task<IResult> RequestServerUpdateAsync(
+        HttpContext http, IConfiguration configuration, CancellationToken cancellationToken)
+    {
+        var requestPath = configuration["Updater:RequestPath"];
+        if (string.IsNullOrWhiteSpace(requestPath))
+            return Results.Problem("Server updater is not configured.", statusCode: StatusCodes.Status503ServiceUnavailable);
+
+        try
+        {
+            var directory = Path.GetDirectoryName(requestPath);
+            if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
+            if (File.Exists(requestPath))
+                return Results.Redirect("/admin/ui/");
+
+            await File.WriteAllTextAsync(
+                requestPath, DateTimeOffset.UtcNow.ToString("O"), cancellationToken);
+            return Results.Redirect("/admin/ui/");
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            return Results.Problem("Could not request a server update. Check the host updater installation.",
+                statusCode: StatusCodes.Status503ServiceUnavailable);
+        }
+    }
+
     private static async Task<IResult> SetNetworkPasswordAsync(
         HttpContext http, NpgsqlDataSource dataSource, CancellationToken cancellationToken)
     {
         var form = await http.Request.ReadFormAsync(cancellationToken);
         var password = form["networkPassword"].ToString();
         var confirmation = form["confirmPassword"].ToString();
-        if (password.Length < 12 || password.Length > 256)
-            return Results.BadRequest("Network password must contain 12–256 characters.");
+        if (password.Length < 8 || password.Length > 256 || password.Any(char.IsControl))
+            return Results.BadRequest("Network password must contain 8–256 printable characters.");
         if (!string.Equals(password, confirmation, StringComparison.Ordinal))
             return Results.BadRequest("Password confirmation does not match.");
 
@@ -265,6 +293,7 @@ public static class AdminUiEndpoints
 
         var devices = await LoadDevicesAsync(dataSource, cancellationToken);
         var passwordUpdatedAt = await LoadNetworkPasswordUpdatedAtAsync(dataSource, cancellationToken);
+        var updateStatus = await LoadServerUpdateStatusAsync(configuration, cancellationToken);
         var passwordStatus = passwordUpdatedAt is null
             ? "Not configured — new devices cannot enroll yet."
             : "Last changed " + Fmt(passwordUpdatedAt) + " UTC. Existing enrolled devices keep working when this password changes.";
@@ -326,12 +355,20 @@ public static class AdminUiEndpoints
         body.Append($"""
             </table>
 
+            <h2>Server updates</h2>
+            <p class="muted">Automatic GitHub Release checks run weekly. Manual checks create a database backup before installing an update.</p>
+            <p><strong>{E(updateStatus.Status)}</strong> — {E(updateStatus.Message)}</p>
+            <form method="post" action="/admin/ui/update" class="inline">
+              <input type="hidden" name="csrf" value="{csrf}">
+              <button type="submit">Check for updates and install</button>
+            </form>
+
             <h2>Network password</h2>
             <p class="muted">{passwordStatus}</p>
             <form method="post" action="/admin/ui/network-password" class="inline">
               <input type="hidden" name="csrf" value="{csrf}">
-              <label>New password <input type="password" name="networkPassword" minlength="12" maxlength="256" required autocomplete="new-password"></label>
-              <label>Confirm <input type="password" name="confirmPassword" minlength="12" maxlength="256" required autocomplete="new-password"></label>
+              <label>New password <input type="password" name="networkPassword" minlength="8" maxlength="256" required autocomplete="new-password"></label>
+              <label>Confirm <input type="password" name="confirmPassword" minlength="8" maxlength="256" required autocomplete="new-password"></label>
               <button type="submit">Save network password</button>
             </form>
             <p class="muted">Used only to enroll new devices. Stored as a PBKDF2-SHA256 verifier; never displayed again.</p>
@@ -368,6 +405,32 @@ public static class AdminUiEndpoints
         return devices;
     }
 
+    private static async Task<ServerUpdateStatus> LoadServerUpdateStatusAsync(
+        IConfiguration configuration, CancellationToken cancellationToken)
+    {
+        var path = configuration["Updater:StatePath"];
+        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
+            return new ServerUpdateStatus("Not installed", "Host updater has not been installed yet.");
+
+        try
+        {
+            await using var stream = File.OpenRead(path);
+            using var document = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken);
+            var root = document.RootElement;
+            var status = root.TryGetProperty("status", out var statusElement)
+                ? statusElement.GetString() ?? "unknown"
+                : "unknown";
+            var message = root.TryGetProperty("message", out var messageElement)
+                ? messageElement.GetString() ?? string.Empty
+                : string.Empty;
+            return new ServerUpdateStatus(status, message);
+        }
+        catch (Exception exception) when (exception is IOException or JsonException or UnauthorizedAccessException)
+        {
+            return new ServerUpdateStatus("Unavailable", "Updater status cannot be read.");
+        }
+    }
+
     private static async Task<DateTimeOffset?> LoadNetworkPasswordUpdatedAtAsync(
         NpgsqlDataSource dataSource, CancellationToken cancellationToken)
     {
@@ -377,6 +440,8 @@ public static class AdminUiEndpoints
         return value is DateTimeOffset updatedAt ? updatedAt : null;
     }
     // ---- rendering helpers ----
+
+    private sealed record ServerUpdateStatus(string Status, string Message);
 
     private sealed record DeviceRow(
         Guid DeviceId, string DisplayName, DateTimeOffset EnrolledAt,
@@ -403,24 +468,33 @@ public static class AdminUiEndpoints
               <meta name="viewport" content="width=device-width, initial-scale=1">
               <title>{{E(title)}}</title>
               <style>
-                body { font-family: system-ui, sans-serif; margin: 2rem auto; max-width: 960px; padding: 0 1rem; color: #1a1a1a; }
-                table { border-collapse: collapse; width: 100%; margin: 1rem 0 2rem; }
-                th, td { border: 1px solid #ccc; padding: .4rem .6rem; text-align: left; font-size: .9rem; }
-                th { background: #f2f2f2; }
-                .banner { background: #fff8dc; border: 1px solid #d4c76a; padding: 1rem; margin: 1rem 0; }
-                .code { font-size: 1.2rem; letter-spacing: .05em; }
-                .ok { color: #187a18; font-weight: 600; }
-                .bad { color: #a01818; }
-                .muted { color: #666; font-size: .85rem; }
-                button { padding: .35rem .8rem; }
-                .danger { background: #a01818; color: #fff; border: 0; cursor: pointer; }
-                form.inline { margin: .5rem 0 1rem; }
-                input[type=password], input[type=number], .rename input { padding: .35rem; max-width: 13rem; }
-                .offline { color: #777; }
-                .rename { display: flex; gap: .3rem; align-items: center; }
-                .context-menu { position: fixed; z-index: 9999; display: grid; min-width: 170px; padding: .3rem; background: white; border: 1px solid #999; box-shadow: 0 4px 16px #0003; }
-                .context-menu button { text-align: left; border: 0; background: transparent; padding: .55rem .7rem; cursor: pointer; }
-                .context-menu button:hover { background: #eee; }
+                :root { color-scheme: dark; --bg:#090b10; --panel:#11151d; --panel2:#171d28; --line:#283243; --text:#edf2fa; --muted:#8d9aab; --blue:#68a7ff; --green:#42d392; --red:#ff667a; }
+                * { box-sizing:border-box; }
+                body { font-family:Inter,Segoe UI,system-ui,sans-serif; margin:0 auto; max-width:1440px; padding:32px clamp(16px,3vw,42px); color:var(--text); background:radial-gradient(ellipse at 12% 0%,#15243a 0,transparent 38%),var(--bg); min-height:100vh; }
+                h1 { font-size:1.55rem; letter-spacing:.02em; margin:0 0 1.6rem; display:flex; align-items:center; gap:.7rem; }
+                h1:before { content:""; width:9px; height:28px; border-radius:8px; background:var(--blue); box-shadow:0 0 22px #428fff88; }
+                h2 { font-size:1.05rem; font-weight:650; margin:1.8rem 0 .8rem; color:#dce7f7; }
+                p { line-height:1.5; }
+                a { color:var(--blue); text-decoration:none; } a:hover { text-decoration:underline; }
+                table { border-collapse:separate; border-spacing:0; width:100%; margin:1rem 0 2rem; background:var(--panel); border:1px solid var(--line); border-radius:14px; overflow:hidden; }
+                th,td { border-bottom:1px solid var(--line); padding:.78rem .85rem; text-align:left; font-size:.88rem; }
+                th { background:#151c27; color:#9eacc0; font-size:.75rem; font-weight:650; text-transform:uppercase; letter-spacing:.055em; white-space:nowrap; }
+                tr:last-child td { border-bottom:0; } tbody tr:hover, tr[data-device]:hover { background:#182131; }
+                code { color:#b8d5ff; background:#0b111b; padding:.25rem .4rem; border-radius:6px; }
+                .banner { background:#2a2111; border:1px solid #735b28; color:#f8d995; border-radius:10px; padding:1rem; margin:1rem 0; }
+                .ok { color:var(--green); font-weight:650; } .bad { color:var(--red); font-weight:650; } .offline,.muted { color:var(--muted); }
+                .muted { font-size:.86rem; }
+                button { color:#f5f8ff; background:#24354d; border:1px solid #38577e; border-radius:8px; padding:.52rem .85rem; font-weight:600; cursor:pointer; transition:background .15s,border-color .15s; }
+                button:hover { background:#304b6d; border-color:#5a8bc5; } button:focus-visible,input:focus-visible { outline:2px solid var(--blue); outline-offset:2px; }
+                .danger { background:#49212b; border-color:#793443; color:#ffdbe1; } .danger:hover { background:#612936; }
+                form.inline { margin:.6rem 0 1.2rem; display:flex; flex-wrap:wrap; gap:.7rem; align-items:end; }
+                label { color:#aab8ca; font-size:.83rem; display:grid; gap:.35rem; }
+                input[type=password],input[type=number],.rename input { background:#0b1018; color:var(--text); border:1px solid #344155; border-radius:8px; padding:.58rem .7rem; max-width:18rem; }
+                .rename { display:flex; gap:.45rem; align-items:center; min-width:220px; } .rename input { min-width:130px; width:100%; }
+                .context-menu { position:fixed; z-index:9999; display:grid; min-width:190px; padding:.35rem; background:#111722; color:var(--text); border:1px solid #34445a; border-radius:10px; box-shadow:0 12px 36px #0009; }
+                .context-menu button { text-align:left; border:0; background:transparent; padding:.65rem .75rem; cursor:pointer; border-radius:6px; } .context-menu button:hover { background:#24344a; }
+                hr { border:0; border-top:1px solid var(--line); margin-top:2rem; }
+                @media(max-width:850px) { body { padding:22px 12px; } table { display:block; overflow-x:auto; white-space:nowrap; } }
               </style>
             </head>
             <body>
