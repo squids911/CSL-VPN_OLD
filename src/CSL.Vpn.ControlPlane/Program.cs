@@ -44,7 +44,7 @@ builder.Services.AddRateLimiter(options =>
             new ErrorResponse("rate_limited"), cancellationToken));
     };
     options.AddPolicy("enrollment", httpContext => RateLimitPartition.GetFixedWindowLimiter(
-        ClientPartitionKey(httpContext, trustedProxyIp),
+        ClientIpPartitionKey.Get(httpContext, trustedProxyIp),
         _ => new FixedWindowRateLimiterOptions
         {
             PermitLimit = 30,
@@ -77,24 +77,6 @@ await MigrationRunner.ApplyAsync(
     app.Services.GetRequiredService<NpgsqlDataSource>(), app.Logger);
 
 app.UseRateLimiter();
-
-static string ClientPartitionKey(HttpContext context, string? trustedProxyIp)
-{
-    var remoteIp = context.Connection.RemoteIpAddress;
-    if (remoteIp is not null
-        && IPAddress.TryParse(trustedProxyIp, out var trustedProxy)
-        && remoteIp.Equals(trustedProxy))
-    {
-        var forwardedFor = context.Request.Headers["X-Forwarded-For"].ToString();
-        var lastHop = forwardedFor.Split(',', StringSplitOptions.TrimEntries).LastOrDefault();
-        if (IPAddress.TryParse(lastHop, out var clientIp))
-        {
-            return clientIp.ToString();
-        }
-    }
-
-    return remoteIp?.ToString() ?? "unknown";
-}
 
 // Liveness: the API process is running. No dependencies are touched.
 app.MapGet("/health/live", () => Results.Ok(new { status = "live" }));
