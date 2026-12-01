@@ -22,22 +22,43 @@ public static class DeviceMaintenance
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
 
+        DateTimeOffset? revokedAt;
+        string? revocationReason;
         await using (var lookup = new NpgsqlCommand(
-            "SELECT revoked_at FROM devices WHERE id = @id FOR UPDATE", connection, transaction))
+            "SELECT revoked_at, revocation_reason FROM devices WHERE id = @id FOR UPDATE", connection, transaction))
         {
             lookup.Parameters.AddWithValue("id", deviceId);
-            var revokedAt = await lookup.ExecuteScalarAsync(cancellationToken);
-            switch (revokedAt)
+            await using var reader = await lookup.ExecuteReaderAsync(cancellationToken);
+            if (!await reader.ReadAsync(cancellationToken))
             {
-                case null:
-                    return RevokeResult.NotFound;
-                case not DBNull:
-                    return RevokeResult.AlreadyRevoked;
+                return RevokeResult.NotFound;
             }
+
+            revokedAt = await reader.IsDBNullAsync(0, cancellationToken)
+                ? null
+                : reader.GetFieldValue<DateTimeOffset>(0);
+            revocationReason = await reader.IsDBNullAsync(1, cancellationToken)
+                ? null
+                : reader.GetString(1);
+        }
+
+        if (revokedAt is not null)
+        {
+            if (revocationReason == "inactive")
+            {
+                await using var block = new NpgsqlCommand(
+                    "UPDATE devices SET revocation_reason = 'admin' WHERE id = @id", connection, transaction);
+                block.Parameters.AddWithValue("id", deviceId);
+                await block.ExecuteNonQueryAsync(cancellationToken);
+                await transaction.CommitAsync(cancellationToken);
+                return RevokeResult.Revoked;
+            }
+
+            return RevokeResult.AlreadyRevoked;
         }
 
         await using (var command = new NpgsqlCommand("""
-            UPDATE devices SET revoked_at = now() WHERE id = @id;
+            UPDATE devices SET revoked_at = now(), revocation_reason = 'admin' WHERE id = @id;
             UPDATE device_credentials SET revoked_at = now() WHERE device_id = @id AND revoked_at IS NULL;
             UPDATE sessions SET ended_at = now() WHERE device_id = @id AND ended_at IS NULL;
             UPDATE address_pool SET reserved_by = NULL, reserved_at = NULL WHERE reserved_by = @id;
@@ -61,7 +82,7 @@ public static class DeviceMaintenance
         await using var command = dataSource.CreateCommand("""
             WITH expired AS (
                 UPDATE devices
-                SET revoked_at = now()
+                SET revoked_at = now(), revocation_reason = 'inactive'
                 WHERE revoked_at IS NULL
                   AND COALESCE(last_seen_at, enrolled_at) < now() - @maxOffline::interval
                 RETURNING id

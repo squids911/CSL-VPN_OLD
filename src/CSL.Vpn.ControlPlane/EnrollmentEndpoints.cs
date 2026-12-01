@@ -52,29 +52,61 @@ public static class EnrollmentEndpoints
 
         try
         {
-            // Create a new device or re-enroll the same preserved identity.
+            // Create a new device, preserve an active identity, or reactivate
+            // an identity that the 14-day sweeper expired. Administrator
+            // revocations are never eligible for automatic re-enrollment.
             var deviceId = request.DeviceId;
+            var exists = false;
+            var effectiveDisplayName = displayName;
+            DateTimeOffset? revokedAt = null;
+            string? revocationReason = null;
             await using (var lookup = new NpgsqlCommand(
-                "SELECT revoked_at FROM devices WHERE id = @id FOR UPDATE", connection, transaction))
+                "SELECT revoked_at, revocation_reason, display_name FROM devices WHERE id = @id FOR UPDATE", connection, transaction))
             {
                 lookup.Parameters.AddWithValue("id", deviceId);
-                var revokedAt = await lookup.ExecuteScalarAsync(cancellationToken);
-                if (revokedAt is null)
+                await using var reader = await lookup.ExecuteReaderAsync(cancellationToken);
+                if (await reader.ReadAsync(cancellationToken))
                 {
-                    await InsertDeviceAsync(connection, transaction, deviceId, displayName, cancellationToken);
+                    exists = true;
+                    revokedAt = await reader.IsDBNullAsync(0, cancellationToken)
+                        ? null
+                        : reader.GetFieldValue<DateTimeOffset>(0);
+                    revocationReason = await reader.IsDBNullAsync(1, cancellationToken)
+                        ? null
+                        : reader.GetString(1);
+                    effectiveDisplayName = reader.GetString(2);
                 }
-                else if (revokedAt is DBNull)
-                {
-                    await using var rename = new NpgsqlCommand(
-                        "UPDATE devices SET display_name = @name WHERE id = @id", connection, transaction);
-                    rename.Parameters.AddWithValue("name", displayName);
-                    rename.Parameters.AddWithValue("id", deviceId);
-                    await rename.ExecuteNonQueryAsync(cancellationToken);
-                }
-                else
+            }
+
+            if (!exists)
+            {
+                await InsertDeviceAsync(connection, transaction, deviceId, displayName, cancellationToken);
+            }
+            else if (revokedAt is not null)
+            {
+                if (revocationReason != "inactive")
                 {
                     return Error("device_revoked", StatusCodes.Status403Forbidden);
                 }
+
+                await using var reactivate = new NpgsqlCommand("""
+                    UPDATE devices
+                    SET enrolled_at = now(),
+                        last_seen_at = NULL,
+                        revoked_at = NULL,
+                        revocation_reason = NULL
+                    WHERE id = @id
+                    """, connection, transaction);
+                reactivate.Parameters.AddWithValue("id", deviceId);
+                await reactivate.ExecuteNonQueryAsync(cancellationToken);
+            }
+            else
+            {
+                await using var rename = new NpgsqlCommand(
+                    "UPDATE devices SET enrolled_at = now(), last_seen_at = now() WHERE id = @id",
+                    connection, transaction);
+                rename.Parameters.AddWithValue("id", deviceId);
+                await rename.ExecuteNonQueryAsync(cancellationToken);
             }
 
             var address = await GetReservedAddressAsync(connection, transaction, deviceId, cancellationToken)
@@ -100,7 +132,7 @@ public static class EnrollmentEndpoints
             }
 
             await transaction.CommitAsync(cancellationToken);
-            return Results.Ok(new EnrollResponse(deviceId, displayName, address, credential));
+            return Results.Ok(new EnrollResponse(deviceId, effectiveDisplayName, address, credential));
         }
         catch (PostgresException exception) when (exception.SqlState == PostgresErrorCodes.UniqueViolation)
         {

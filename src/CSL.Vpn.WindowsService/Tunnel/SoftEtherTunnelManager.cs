@@ -83,6 +83,11 @@ public sealed class SoftEtherTunnelManager(
                 return true;
             }
 
+            if (status == TunnelLinkStatus.Connected)
+            {
+                await RunVpnCmdAsync($"AccountDisconnect {AccountName}", cancellationToken);
+            }
+
             await EnsureClientServiceAsync(cancellationToken);
             await EnsureNicAsync(cancellationToken);
             await EnsureAccountAsync(deviceId, cancellationToken);
@@ -134,6 +139,18 @@ public sealed class SoftEtherTunnelManager(
     public static string BuildAccountCreateArguments(string account, string server, string hub, Guid deviceId, string nic) =>
         $"AccountCreate {account} /SERVER:{server} /HUB:{hub} /USERNAME:{deviceId} /NICNAME:{nic}";
 
+    public static string BuildAccountSetArguments(string account, string server, string hub) =>
+        $"AccountSet {account} /SERVER:{server} /HUB:{hub}";
+
+    public static string BuildAccountUsernameSetArguments(string account, Guid deviceId) =>
+        $"AccountUsernameSet {account} /USERNAME:{deviceId}";
+
+    public static string BuildAccountNicSetArguments(string account, string nic) =>
+        $"AccountNicSet {account} /NICNAME:{nic}";
+
+    public static string BuildAccountDetailArguments(string account) =>
+        $"AccountDetailSet {account} /NOTRACK:yes";
+
     public static string BuildPasswordArguments(string account) =>
         $"AccountPasswordSet {account} /TYPE:radius";
 
@@ -175,16 +192,33 @@ public sealed class SoftEtherTunnelManager(
     private async Task EnsureAccountAsync(Guid deviceId, CancellationToken cancellationToken)
     {
         var list = await RunVpnCmdAsync("AccountList", cancellationToken);
-        if (SoftEtherOutput.ListContains(list.Output, AccountName))
+        if (!SoftEtherOutput.ListContains(list.Output, AccountName))
         {
-            return;
+            var create = await RunVpnCmdAsync(
+                BuildAccountCreateArguments(AccountName, Server, Hub, deviceId, NicName), cancellationToken);
+            if (create.ExitCode != 0)
+            {
+                throw new InvalidOperationException($"AccountCreate failed: {create.Output.Trim()}");
+            }
         }
 
-        var create = await RunVpnCmdAsync(
-            BuildAccountCreateArguments(AccountName, Server, Hub, deviceId, NicName), cancellationToken);
-        if (create.ExitCode != 0)
+        await RunRequiredVpnCmdAsync(
+            BuildAccountSetArguments(AccountName, Server, Hub), "AccountSet", cancellationToken);
+        await RunRequiredVpnCmdAsync(
+            BuildAccountUsernameSetArguments(AccountName, deviceId), "AccountUsernameSet", cancellationToken);
+        await RunRequiredVpnCmdAsync(
+            BuildAccountNicSetArguments(AccountName, NicName), "AccountNicSet", cancellationToken);
+        await RunRequiredVpnCmdAsync(
+            BuildAccountDetailArguments(AccountName), "AccountDetailSet", cancellationToken);
+    }
+
+    private async Task RunRequiredVpnCmdAsync(
+        string command, string operation, CancellationToken cancellationToken)
+    {
+        var result = await RunVpnCmdAsync(command, cancellationToken);
+        if (result.ExitCode != 0)
         {
-            throw new InvalidOperationException($"AccountCreate failed: {create.Output.Trim()}");
+            throw new InvalidOperationException($"{operation} failed: {result.Output.Trim()}");
         }
     }
 
@@ -298,8 +332,27 @@ public sealed class SoftEtherTunnelManager(
 /// <summary>Tolerant parsers for vpncmd's human-readable output.</summary>
 public static class SoftEtherOutput
 {
-    public static bool ListContains(string output, string name) =>
-        output.Contains(name, StringComparison.OrdinalIgnoreCase);
+    public static bool ListContains(string output, string name)
+    {
+        if (string.IsNullOrWhiteSpace(output) || string.IsNullOrWhiteSpace(name))
+        {
+            return false;
+        }
+
+        foreach (var line in output.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
+        {
+            foreach (var cell in line.Split('|', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+            {
+                if (string.Equals(cell, name, StringComparison.OrdinalIgnoreCase)
+                    || cell.EndsWith($" - {name}", StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
 
     public static bool IsConnected(string output) =>
         output.Contains("Connection Completed", StringComparison.OrdinalIgnoreCase)

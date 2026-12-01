@@ -29,11 +29,20 @@ public sealed class ClientState
         string? address = null,
         Guid? sessionId = null,
         string? message = null,
-        bool heartbeat = false)
+        bool heartbeat = false,
+        bool clearAddress = false)
     {
         Status = status;
-        Address = address ?? Address;
-        SessionId = sessionId ?? SessionId;
+        if (clearAddress)
+        {
+            Address = null;
+            SessionId = null;
+        }
+        else
+        {
+            Address = address ?? Address;
+            SessionId = sessionId ?? SessionId;
+        }
         Message = message;
         if (heartbeat)
         {

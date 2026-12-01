@@ -15,6 +15,7 @@ internal sealed class TrayContext : ApplicationContext
 
     private readonly NotifyIcon _notifyIcon;
     private readonly ToolStripMenuItem _statusItem;
+    private readonly ToolStripMenuItem _passwordItem;
     private readonly System.Windows.Forms.Timer _timer;
     private bool _promptedForCurrentWait;
 
@@ -24,7 +25,8 @@ internal sealed class TrayContext : ApplicationContext
 
         var menu = new ContextMenuStrip();
         menu.Items.Add(_statusItem);
-        menu.Items.Add("Enter network password...", null, (_, _) => PromptForNetworkPassword());
+        _passwordItem = new ToolStripMenuItem("Enter network password...", null, (_, _) => PromptForNetworkPassword());
+        menu.Items.Add(_passwordItem);
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Exit", null, (_, _) => ExitThread());
 
@@ -46,6 +48,7 @@ internal sealed class TrayContext : ApplicationContext
     {
         var (status, text) = ReadStatus();
         _statusItem.Text = text;
+        _passwordItem.Enabled = status != "device_revoked";
         _notifyIcon.Text = text.Length > 63 ? text[..63] : text;
 
         if (status != "waiting_for_network_password")
@@ -78,10 +81,25 @@ internal sealed class TrayContext : ApplicationContext
                     ? tunnelElement.GetString()
                     : null;
 
+            var message = root.TryGetProperty("message", out var messageElement)
+                && messageElement.ValueKind == JsonValueKind.String
+                    ? messageElement.GetString()
+                    : null;
+            var statusText = status switch
+            {
+                "waiting_for_network_password" => "waiting for network password",
+                "enrollment_failed" => message ?? "registration failed",
+                "device_revoked" => "device revoked — contact administrator",
+                "heartbeat_failed" => "control plane unavailable",
+                "credential_rejected" => message ?? "credential rejected",
+                "connected" => "connected",
+                "enrolled" => "registered",
+                _ => status.Replace('_', ' '),
+            };
             var tunnelText = tunnel is null ? string.Empty : $"; VPN {tunnel}";
             var text = address is null
-                ? $"CSL VPN: {status}{tunnelText}"
-                : $"CSL VPN: {status}{tunnelText} ({address})";
+                ? $"CSL VPN: {statusText}{tunnelText}"
+                : $"CSL VPN: {statusText}{tunnelText} ({address})";
             return (status, text);
         }
         catch (Exception exception) when (exception is IOException or JsonException or UnauthorizedAccessException)

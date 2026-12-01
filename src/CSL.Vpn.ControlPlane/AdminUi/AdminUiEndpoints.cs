@@ -285,13 +285,16 @@ public static class AdminUiEndpoints
             var online = device.RevokedAt is null
                 && device.LastSeenAt is not null
                 && device.LastSeenAt >= DateTimeOffset.UtcNow.AddMinutes(-2);
-            var status = device.RevokedAt is not null ? "<span class=\"bad\">revoked</span>"
+            var status = device.RevokedAt is not null
+                ? device.RevocationReason == "inactive"
+                    ? "<span class=\"offline\">expired — address released</span>"
+                    : "<span class=\"bad\">revoked</span>"
                 : online ? "<span class=\"ok\">● Online</span>" : "<span class=\"offline\">● Offline</span>";
-            var revoke = device.RevokedAt is null
+            var revoke = device.RevokedAt is null || device.RevocationReason == "inactive"
                 ? $"""
                     <form method="post" action="/admin/ui/devices/{device.DeviceId}/revoke" style="display:inline">
                       <input type="hidden" name="csrf" value="{csrf}">
-                      <button class="danger" type="submit">Revoke</button>
+                      <button class="danger" type="submit">{(device.RevocationReason == "inactive" ? "Block permanently" : "Revoke")}</button>
                     </form>
                     """
                 : string.Empty;
@@ -341,7 +344,7 @@ public static class AdminUiEndpoints
     {
         var devices = new List<DeviceRow>();
         await using var command = dataSource.CreateCommand("""
-            SELECT d.id, d.display_name, d.enrolled_at, d.last_seen_at, d.revoked_at,
+            SELECT d.id, d.display_name, d.enrolled_at, d.last_seen_at, d.revoked_at, d.revocation_reason,
                    host(a.address),
                    EXISTS(SELECT 1 FROM sessions s WHERE s.device_id = d.id AND s.ended_at IS NULL)
             FROM devices d
@@ -358,7 +361,8 @@ public static class AdminUiEndpoints
                 await reader.IsDBNullAsync(3, cancellationToken) ? null : reader.GetFieldValue<DateTimeOffset>(3),
                 await reader.IsDBNullAsync(4, cancellationToken) ? null : reader.GetFieldValue<DateTimeOffset>(4),
                 await reader.IsDBNullAsync(5, cancellationToken) ? null : reader.GetString(5),
-                reader.GetBoolean(6)));
+                await reader.IsDBNullAsync(6, cancellationToken) ? null : reader.GetString(6),
+                reader.GetBoolean(7)));
         }
 
         return devices;
@@ -376,7 +380,8 @@ public static class AdminUiEndpoints
 
     private sealed record DeviceRow(
         Guid DeviceId, string DisplayName, DateTimeOffset EnrolledAt,
-        DateTimeOffset? LastSeenAt, DateTimeOffset? RevokedAt, string? Address, bool SessionActive);
+        DateTimeOffset? LastSeenAt, DateTimeOffset? RevokedAt, string? RevocationReason,
+        string? Address, bool SessionActive);
 
 
     private static string E(string? value) => WebUtility.HtmlEncode(value ?? string.Empty);

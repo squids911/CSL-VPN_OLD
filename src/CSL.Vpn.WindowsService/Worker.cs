@@ -16,6 +16,7 @@ public sealed class Worker(
     SoftEtherTunnelManager tunnel) : BackgroundService
 {
     private static readonly TimeSpan RetryDelay = TimeSpan.FromSeconds(15);
+    private bool _revocationCleanupDone;
 
     private string StateFile =>
         configuration["ControlPlane:StateFile"] ?? @"C:\ProgramData\CSL VPN\state.json";
@@ -54,6 +55,21 @@ public sealed class Worker(
     private async Task<bool> TickAsync(CancellationToken cancellationToken)
     {
         var identity = identityStore.TryLoad();
+        var deviceId = identity?.DeviceId ?? identityStore.LoadOrCreateDeviceId();
+        if (identityStore.IsRevoked(deviceId))
+        {
+            await DisconnectTunnelBestEffortAsync(cancellationToken);
+            state.SetTunnel(tunnel.Enabled ? "down" : null);
+            state.Update(
+                "device_revoked",
+                message: "This device has been revoked. Contact the administrator.",
+                clearAddress: true);
+            PersistState();
+            return false;
+        }
+
+        _revocationCleanupDone = false;
+
         if (identity is null)
         {
             return await TryEnrollAsync(cancellationToken);
@@ -83,12 +99,31 @@ public sealed class Worker(
 
         if (heartbeat.Unauthorized)
         {
-            logger.LogWarning(
-                "The control plane rejected the device credential; forgetting it and requesting the network password again.");
-            await tunnel.DisconnectAsync(cancellationToken);
+            await DisconnectTunnelBestEffortAsync(cancellationToken);
             state.SetTunnel(tunnel.Enabled ? "down" : null);
-            identityStore.Delete();
-            state.Update("credential_rejected", message: heartbeat.Error);
+
+            if (heartbeat.Error == "device_revoked")
+            {
+                logger.LogWarning("The administrator revoked device {DeviceId}.", identity.DeviceId);
+                identityStore.MarkRevoked(identity.DeviceId);
+                state.Update(
+                    "device_revoked",
+                    message: "This device has been revoked. Contact the administrator.",
+                    clearAddress: true);
+            }
+            else
+            {
+                logger.LogWarning(
+                    "Device {DeviceId} credential was rejected ({Reason}); requesting network password for re-enrollment.",
+                    identity.DeviceId,
+                    heartbeat.Error);
+                identityStore.Delete();
+                var message = heartbeat.Error == "device_expired"
+                    ? "This device was inactive for more than 14 days. Enter the network password to obtain a new IP address."
+                    : "The device credential is no longer valid. Enter the network password to re-enroll.";
+                state.Update("credential_rejected", message: message, clearAddress: true);
+            }
+
             PersistState();
             return false;
         }
@@ -111,8 +146,19 @@ public sealed class Worker(
             return false;
 
         var deviceId = identityStore.LoadOrCreateDeviceId();
+        var displayName = Environment.MachineName;
         var result = await client.EnrollAsync(
-            networkPassword, Environment.MachineName, deviceId, cancellationToken);
+            networkPassword, displayName, deviceId, cancellationToken);
+        if (result.Error == "display_name_in_use")
+        {
+            displayName = $"{Environment.MachineName}-{deviceId.ToString("N")[..8]}";
+            logger.LogWarning(
+                "Device name {DisplayName} is already in use; retrying enrollment with unique name {FallbackName}.",
+                Environment.MachineName,
+                displayName);
+            result = await client.EnrollAsync(
+                networkPassword, displayName, deviceId, cancellationToken);
+        }
 
         if (result.Success && result.Value is not null)
         {
@@ -126,6 +172,18 @@ public sealed class Worker(
             return false; // next tick starts heartbeats immediately
         }
 
+        if (result.Error == "device_revoked")
+        {
+            identityStore.MarkRevoked(deviceId);
+            state.Update(
+                "device_revoked",
+                message: "This device has been revoked. Contact the administrator.",
+                clearAddress: true);
+            PersistState();
+            logger.LogWarning("Enrollment was rejected because device {DeviceId} is revoked.", deviceId);
+            return false;
+        }
+
         var message = result.Error switch
         {
             "network_not_configured" => "The network password has not been configured by the administrator yet.",
@@ -137,6 +195,27 @@ public sealed class Worker(
         PersistState();
         logger.LogWarning("Enrollment failed with result {Error}.", result.Error);
         return false;
+    }
+
+    private async Task DisconnectTunnelBestEffortAsync(CancellationToken cancellationToken)
+    {
+        if (!tunnel.Enabled || _revocationCleanupDone)
+        {
+            return;
+        }
+
+        try
+        {
+            await tunnel.DisconnectAsync(cancellationToken);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            logger.LogWarning(exception, "Could not disconnect the tunnel after device revocation.");
+        }
+        finally
+        {
+            _revocationCleanupDone = true;
+        }
     }
 
     private void PersistState()

@@ -22,7 +22,7 @@ public static class AdminEndpoints
         var devices = new List<object>();
 
         await using var command = dataSource.CreateCommand("""
-            SELECT d.id, d.display_name, d.enrolled_at, d.last_seen_at, d.revoked_at,
+            SELECT d.id, d.display_name, d.enrolled_at, d.last_seen_at, d.revoked_at, d.revocation_reason,
                    host(a.address),
                    EXISTS(SELECT 1 FROM sessions s WHERE s.device_id = d.id AND s.ended_at IS NULL)
             FROM devices d
@@ -45,8 +45,9 @@ public static class AdminEndpoints
                 revokedAt = await reader.IsDBNullAsync(4, cancellationToken)
                     ? (DateTimeOffset?)null
                     : reader.GetFieldValue<DateTimeOffset>(4),
-                address = await reader.IsDBNullAsync(5, cancellationToken) ? null : reader.GetString(5),
-                sessionActive = reader.GetBoolean(6),
+                revocationReason = await reader.IsDBNullAsync(5, cancellationToken) ? null : reader.GetString(5),
+                address = await reader.IsDBNullAsync(6, cancellationToken) ? null : reader.GetString(6),
+                sessionActive = reader.GetBoolean(7),
             });
         }
 
