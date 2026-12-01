@@ -103,11 +103,14 @@ function Expand-SoftEtherDataFile([string]$Path) {
         $inputStream.Dispose()
     }
 
-    if ($expanded.Length -ne $expectedLength) {
-        throw "SoftEther resource length mismatch for $Path. Expected $expectedLength bytes, got $($expanded.Length)."
+    # SoftEther's own UncompressBuf() treats the 32-bit prefix as the
+    # destination buffer capacity, then writes only the actual decompressed
+    # length returned by zlib. It is not guaranteed to equal that capacity.
+    if ($expanded.Length -le 0 -or $expanded.Length -gt $expectedLength) {
+        throw "SoftEther resource expanded outside its declared capacity for $Path. Capacity $expectedLength bytes, got $($expanded.Length)."
     }
     [System.IO.File]::WriteAllBytes($Path, $expanded)
-    Write-Host ("Expanded SoftEther resource: {0} ({1:N0} bytes)" -f (Split-Path $Path -Leaf), $expanded.Length)
+    Write-Host ("Expanded SoftEther resource: {0} ({1:N0} bytes; declared capacity {2:N0})" -f (Split-Path $Path -Leaf), $expanded.Length, $expectedLength)
 }
 
 function Assert-X64PeExecutable([string]$Path) {
