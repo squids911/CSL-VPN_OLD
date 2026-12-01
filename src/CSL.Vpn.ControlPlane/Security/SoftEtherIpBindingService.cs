@@ -96,6 +96,26 @@ public sealed class SoftEtherIpBindingService(
             desiredNotes.Add(denyNote);
             desiredNotes.Add(allowNote);
 
+            var currentDenyRules = managed.Where(rule => rule.Note_utf == denyNote).ToList();
+            var currentAllowRules = managed.Where(rule => rule.Note_utf == allowNote).ToList();
+            var policyAlreadyMatches =
+                currentDenyRules.Count == 1 &&
+                Matches(currentDenyRules[0], username, "0.0.0.0", "0.0.0.0", discard: true, priority: 2) &&
+                currentAllowRules.Count == 1 &&
+                Matches(currentAllowRules[0], username, device.Address, "255.255.255.255", discard: false, priority: 1);
+
+            if (!policyAlreadyMatches)
+            {
+                // Stop issuing new RADIUS accepts for this GUID before changing
+                // its ACL (especially when its reserved address was reassigned).
+                await using var invalidate = dataSource.CreateCommand("""
+                    UPDATE devices SET vpn_policy_synced_at = NULL
+                    WHERE id = @id AND revoked_at IS NULL
+                    """);
+                invalidate.Parameters.AddWithValue("id", device.DeviceId);
+                await invalidate.ExecuteNonQueryAsync(cancellationToken);
+            }
+
             var denyRules = managed.Where(rule => rule.Note_utf == denyNote).ToList();
             if (denyRules.Count != 1 || !Matches(denyRules[0], username, "0.0.0.0", "0.0.0.0", discard: true, priority: 2))
             {
@@ -141,8 +161,25 @@ public sealed class SoftEtherIpBindingService(
             await clearUnassigned.ExecuteNonQueryAsync(cancellationToken);
         }
 
+        // Read back the final Access List and only mark a device ready when
+        // both exact rules are present exactly once. API success alone is not
+        // treated as proof that the effective ACL matches the database.
+        var finalRules = await LoadAccessRulesAsync(client, cancellationToken);
         foreach (var device in devices)
         {
+            var username = device.DeviceId.ToString("D");
+            var denyNote = $"{RulePrefix}{username}:deny";
+            var allowNote = $"{RulePrefix}{username}:allow:{device.Address}";
+            var denyRules = finalRules.Where(rule => rule.Note_utf == denyNote).ToList();
+            var allowRules = finalRules.Where(rule => rule.Note_utf == allowNote).ToList();
+            if (denyRules.Count != 1 ||
+                !Matches(denyRules[0], username, "0.0.0.0", "0.0.0.0", discard: true, priority: 2) ||
+                allowRules.Count != 1 ||
+                !Matches(allowRules[0], username, device.Address, "255.255.255.255", discard: false, priority: 1))
+            {
+                throw new InvalidOperationException($"SoftEther did not confirm the exact IP binding rules for device {username}.");
+            }
+
             await using var mark = dataSource.CreateCommand("""
                 UPDATE devices
                 SET vpn_policy_synced_at = now()
