@@ -2,7 +2,7 @@
 
 Windows client is split into:
 
-- **CSLVpn.Service** — privileged Windows service; owns device identity, management enrollment, heartbeat, connection lifecycle, and engine processes.
+- **CSLVpn.Service** — privileged Windows service; owns device identity, management enrollment, VPN credentials, connection lifecycle, and engine processes.
 - **CSLVpn.Tray** — interactive system-tray shell; it will communicate with the service over restricted local IPC and must not own VPN credentials.
 - **CSLVpn.Client.Core** — management API client, protocol/transport models, and device credential helpers.
 
@@ -15,15 +15,18 @@ Target: Windows 10/11 and Windows Server x64, .NET 10 LTS (CI resolves the lates
 - Device identity and credential persisted using Windows DPAPI (CurrentUser scope under the Windows service account).
 - Service enrollment against the management API; identity is saved before the first network request so retry/reinstall keeps the same device identity.
 - Idempotent server enrollment returns the same VPN address for the same fingerprint and credential.
+- Authenticated device profile retrieval and validation.
+- Ready-only SoftEther credential retrieval through `GET /api/v1/device/vpn-credentials`.
+- Service validates that returned credentials belong to the enrolled device, use password authentication, and match the expected username/password formats. Secrets are not logged or sent to Tray.
 - Self-contained Windows x64 publish jobs for service and tray.
 
 ## Not implemented yet
 
-The client does not establish a VPN tunnel yet. SoftEther and WireGuard engine adapters, service/tray IPC, connection orchestration, session heartbeat once a data plane is active, and signed installer/updater are still in progress.
+The client does not establish a VPN tunnel yet. SoftEther and WireGuard engine adapters, service/tray IPC, connection orchestration, session heartbeat while a data plane is active, and signed installer/updater are still in progress.
 
 ## Management API
 
-The Core API client supports device profile retrieval, SoftEther session lease creation, heartbeat renewal, and explicit session disconnect. Session leases are control-plane state only; they do not provision a SoftEther account or establish a data-plane tunnel.
+The Core API client supports enrollment, device profile retrieval, SoftEther credential retrieval, SoftEther/WireGuard session lease creation, heartbeat renewal, and explicit session disconnect. Session leases are control-plane state only; they do not provision a SoftEther account or establish a data-plane tunnel.
 
 ## First enrollment configuration
 
