@@ -2,7 +2,7 @@
 Description=Run CSL VPN server updater when requested from the admin UI
 
 [Path]
-PathExists=/var/lib/csl-vpn-updater/request
+PathExists=/var/lib/csl-vpn-updater/api/request
 Unit=csl-vpn-server-update.service
 
 [Install]
