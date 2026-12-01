@@ -19,7 +19,7 @@ cannot enroll or heartbeat until public HTTPS is routed to NPM.
 | TCP 80 | `10.254.100.251:80` | NPM / Let's Encrypt HTTP-01 |
 | TCP 443 | `10.254.100.251:443` | HTTPS control plane |
 | TCP 5555 | `10.254.100.252:5555` | SoftEther VPN over TCP |
-| UDP (verified SoftEther UDP acceleration port) | `10.254.100.252` | SoftEther UDP acceleration / NAT traversal |
+| UDP | As configured by SoftEther | UDP acceleration / NAT traversal; a fixed inbound port may not be required |
 
 Do not publish TCP 8088, UDP 1812, or PostgreSQL 5432 to the Internet.
 The SoftEther server's local TCP 443 listener can remain enabled; it is no
@@ -59,20 +59,28 @@ Do not widen that setting to an entire subnet.
 
 ## Router change
 
-Change only the public TCP 443 destination from the SoftEther host
-(`10.254.100.252`) to NPM (`10.254.100.251`). Keep public TCP 5555
-forwarded to `10.254.100.252`.
+Ensure public TCP 443 reaches NPM (`10.254.100.251`). If the router already
+forwards 443 to NPM, no router change is needed: update the existing NPM Proxy
+Host for `v.csl.by` so its upstream is `http://10.254.100.252:8088`. If
+public TCP 443 is forwarded directly to `10.254.100.252`, change that
+destination to NPM. Keep public TCP 5555 forwarded to
+`10.254.100.252`.
 
-Before changing the UDP rule, verify the live listener on the SoftEther host:
+CSL VPN leaves SoftEther's default UDP acceleration and NAT traversal enabled.
+SoftEther negotiates UDP acceleration automatically when available and can
+fall back to its TCP transport. This is not a separate CSL client mode switch.
+A fixed UDP port forward is not necessarily required for NAT traversal.
+
+Before adding or changing any UDP rule, inspect the actual SoftEther listener
+and active configuration:
 
 ```bash
-sudo ss -lunp | grep -E 'vpnserver|:28457|:5004' || true
+sudo ss -lunp | grep vpnserver || true
+sudo grep -niE 'UdpAccelPort|DisableNatTraversal|DisableUdpAcceleration' /path/to/vpn_server.config
 ```
 
-Forward the actual configured SoftEther UDP acceleration port to
-`10.254.100.252`. If no UDP listener is shown, inspect the active
-`vpn_server.config` and SoftEther configuration before changing the router;
-do not invent a port number.
+Do not assume the planned port 28457 is active. Only forward a fixed UDP port
+if the running SoftEther configuration actually uses it.
 
 ## Verification
 
