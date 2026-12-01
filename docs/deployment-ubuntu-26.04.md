@@ -112,11 +112,12 @@ UserPolicySet * /NAME:MaxIP /VALUE:1
 UserPolicySet * /NAME:NoBridge /VALUE:yes
 UserPolicySet * /NAME:NoRouting /VALUE:yes
 UserPolicySet * /NAME:DHCPNoServer /VALUE:yes
+UserPolicySet * /NAME:FilterIPv6 /VALUE:yes
 ```
 
 This enables SoftEther's duplicate MAC/IP detection and limits each session to
 one learned MAC and IPv4 address. It also prevents clients from acting as
-bridges, routers, or DHCP servers. These are SoftEther Virtual Hub policies,
+bridges, routers, DHCP servers, or using IPv6 inside the IPv4-only VPN. These are SoftEther Virtual Hub policies,
 not Linux firewall rules. Confirm that the wildcard account is the account
 whose policy is applied to RADIUS sessions, inspect the active policy, and
 test ARP spoofing between two real VPN clients before treating L2 protection
