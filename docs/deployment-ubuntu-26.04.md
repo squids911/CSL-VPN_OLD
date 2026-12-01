@@ -6,10 +6,11 @@ This runbook deploys only the current management-plane scaffold. It does not cre
 
 - Ubuntu/API host: `10.254.100.252`.
 - Nginx Proxy Manager: `10.254.100.251`.
-- NPM upstream: HTTP `10.254.100.252:8088`.
+- NPM: `10.254.100.251`; API upstream is HTTP `10.254.100.252:8088`.
 - PostgreSQL is private to the Docker network and has no host-published port.
 - Do not forward TCP 8088 or 5432 from the router to the Internet.
-- SoftEther currently uses `10.254.100.252:443`. Leave the public 443 forwarding and SoftEther unchanged while requesting an HTTP-01 certificate. To serve HTTPS from NPM later, public TCP 443 must reach NPM; resolve that port conflict as a separate change.
+- The Windows client uses `https://v.csl.by` for enrollment and heartbeats. Public TCP 443 must therefore reach NPM (`10.254.100.251`), not the SoftEther host. SoftEther clients use TCP 5555 (`10.254.100.252:5555`); its local TCP 443 listener may remain enabled but will no longer be reachable through the public 443 NAT rule.
+- Keep the existing UDP forwarding only after verifying which UDP port SoftEther is actually listening on. Do not assume the planned port 28457 is active without checking `ss -lunp`.
 
 ## Prerequisites
 
