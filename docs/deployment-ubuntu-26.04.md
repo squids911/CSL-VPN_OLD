@@ -118,10 +118,17 @@ UserPolicySet * /NAME:FilterIPv6 /VALUE:yes
 This enables SoftEther's duplicate MAC/IP detection and limits each session to
 one learned MAC and IPv4 address. It also prevents clients from acting as
 bridges, routers, DHCP servers, or using IPv6 inside the IPv4-only VPN. These are SoftEther Virtual Hub policies,
-not Linux firewall rules. Confirm that the wildcard account is the account
-whose policy is applied to RADIUS sessions, inspect the active policy, and
-test ARP spoofing between two real VPN clients before treating L2 protection
-as verified.
+not Linux firewall rules. `CheckIP` / `CheckMac` prevent duplicate identities
+learned by the hub; they are not a permanent per-device static-IP binding.
+The ipset script enforces the reserved source-IP list at the TAP boundary,
+while these hub policies cover duplicate-address attempts between sessions.
+For strict static IP-to-device enforcement on traffic switched internally by
+the hub, the next step is per-session source-IP ACLs keyed to the authenticated
+device GUID (or DHCPForce with a trusted static DHCP mapping). Do not enable
+DHCPForce with the current static-address clients: that would reject them.
+Confirm that the wildcard account is the account whose policy is applied to
+RADIUS sessions, inspect the active policy, and test ARP spoofing between two
+real VPN clients before treating L2 protection as fully verified.
 
 ## SoftEther data-plane wiring (applied 2026-11-18)
 
