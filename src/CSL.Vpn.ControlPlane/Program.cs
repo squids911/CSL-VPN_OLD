@@ -1,3 +1,4 @@
+using System.Net;
 using System.Threading.RateLimiting;
 using CSL.Vpn.ControlPlane;
 using CSL.Vpn.ControlPlane.AdminUi;
@@ -25,10 +26,14 @@ builder.Services.AddSingleton<CSL.Vpn.ControlPlane.Security.RadiusServer>();
 builder.Services.AddHostedService(serviceProvider =>
     serviceProvider.GetRequiredService<CSL.Vpn.ControlPlane.Security.RadiusServer>());
 
-// Brute-force protection. The API sits behind Nginx Proxy Manager, so the
-// client partition key is the first X-Forwarded-For hop, falling back to the
-// direct peer address. Limits are deliberately generous for legitimate use:
-// a device enrolls once and heartbeats every 60 seconds.
+// Brute-force protection. X-Forwarded-For is accepted only from the explicitly
+// configured reverse-proxy peer. The rightmost address is used because common
+// proxy configurations append the observed client address to the header.
+// Without a trusted proxy configured, the direct peer address is always used.
+var trustedProxyIp = builder.Configuration["RateLimiting:TrustedProxyIp"];
+
+// Limits are deliberately generous for legitimate use: a device enrolls once
+// and heartbeats every 60 seconds.
 builder.Services.AddRateLimiter(options =>
 {
     options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
@@ -39,7 +44,7 @@ builder.Services.AddRateLimiter(options =>
             new ErrorResponse("rate_limited"), cancellationToken));
     };
     options.AddPolicy("enrollment", httpContext => RateLimitPartition.GetFixedWindowLimiter(
-        ClientPartitionKey(httpContext),
+        ClientPartitionKey(httpContext, trustedProxyIp),
         _ => new FixedWindowRateLimiterOptions
         {
             PermitLimit = 30,
@@ -47,7 +52,7 @@ builder.Services.AddRateLimiter(options =>
             QueueLimit = 0,
         }));
     options.AddPolicy("session", httpContext => RateLimitPartition.GetFixedWindowLimiter(
-        ClientPartitionKey(httpContext),
+        ClientPartitionKey(httpContext, trustedProxyIp),
         _ => new FixedWindowRateLimiterOptions
         {
             PermitLimit = 120,
@@ -55,7 +60,7 @@ builder.Services.AddRateLimiter(options =>
             QueueLimit = 0,
         }));
     options.AddPolicy("adminui", httpContext => RateLimitPartition.GetFixedWindowLimiter(
-        ClientPartitionKey(httpContext),
+        ClientPartitionKey(httpContext, trustedProxyIp),
         _ => new FixedWindowRateLimiterOptions
         {
             PermitLimit = 10,
@@ -73,19 +78,22 @@ await MigrationRunner.ApplyAsync(
 
 app.UseRateLimiter();
 
-static string ClientPartitionKey(HttpContext context)
+static string ClientPartitionKey(HttpContext context, string? trustedProxyIp)
 {
-    var forwardedFor = context.Request.Headers["X-Forwarded-For"].ToString();
-    if (!string.IsNullOrWhiteSpace(forwardedFor))
+    var remoteIp = context.Connection.RemoteIpAddress;
+    if (remoteIp is not null
+        && IPAddress.TryParse(trustedProxyIp, out var trustedProxy)
+        && remoteIp.Equals(trustedProxy))
     {
-        var firstHop = forwardedFor.Split(',', StringSplitOptions.TrimEntries)[0];
-        if (firstHop.Length > 0)
+        var forwardedFor = context.Request.Headers["X-Forwarded-For"].ToString();
+        var lastHop = forwardedFor.Split(',', StringSplitOptions.TrimEntries).LastOrDefault();
+        if (IPAddress.TryParse(lastHop, out var clientIp))
         {
-            return firstHop;
+            return clientIp.ToString();
         }
     }
 
-    return context.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+    return remoteIp?.ToString() ?? "unknown";
 }
 
 // Liveness: the API process is running. No dependencies are touched.
