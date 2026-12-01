@@ -337,7 +337,7 @@ public static class AdminUiEndpoints
             body.Append($"<tr><td>{Fmt(code.CreatedAt)}</td><td>{Fmt(code.ExpiresAt)}</td><td>{state}</td></tr>");
         }
 
-        body.Append($"""</table><form method="post" action="/admin/ui/logout" class="inline"><input type="hidden" name="csrf" value="{{csrf}}"><button type="submit">Sign out</button></form>""");
+        body.Append("</table><form method=\"post\" action=\"/admin/ui/logout\" class=\"inline\"><input type=\"hidden\" name=\"csrf\" value=\"" + E(csrf) + "\"><button type=\"submit\">Sign out</button></form>");
         return Page("CSL VPN — admin", body.ToString());
     }
 
