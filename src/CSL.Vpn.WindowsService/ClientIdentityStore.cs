@@ -118,11 +118,11 @@ public sealed class ClientIdentityStore(ILogger<ClientIdentityStore> logger, ICo
         var security = directory.GetAccessControl();
         security.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
         security.SetAccessRule(new FileSystemAccessRule(
-            "SYSTEM", FileSystemRights.FullControl,
+            new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null), FileSystemRights.FullControl,
             InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit,
             PropagationFlags.None, AccessControlType.Allow));
         security.SetAccessRule(new FileSystemAccessRule(
-            "Administrators", FileSystemRights.FullControl,
+            new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null), FileSystemRights.FullControl,
             InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit,
             PropagationFlags.None, AccessControlType.Allow));
         directory.SetAccessControl(security);
@@ -134,9 +134,9 @@ public sealed class ClientIdentityStore(ILogger<ClientIdentityStore> logger, ICo
         var security = file.GetAccessControl();
         security.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
         security.SetAccessRule(new FileSystemAccessRule(
-            "SYSTEM", FileSystemRights.FullControl, AccessControlType.Allow));
+            new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null), FileSystemRights.FullControl, AccessControlType.Allow));
         security.SetAccessRule(new FileSystemAccessRule(
-            "Administrators", FileSystemRights.FullControl, AccessControlType.Allow));
+            new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null), FileSystemRights.FullControl, AccessControlType.Allow));
         file.SetAccessControl(security);
     }
 
