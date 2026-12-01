@@ -27,7 +27,7 @@ if [[ -f "$OVERRIDE" ]]; then
   docker compose --env-file "$DEPLOY_ROOT/deploy/.env" \
     -f "$REPO_ROOT/deploy/compose.yaml" -f "$OVERRIDE" config -q
   docker compose --env-file "$DEPLOY_ROOT/deploy/.env" \
-    -f "$REPO_ROOT/deploy/compose.yaml" -f "$OVERRIDE" up -d --no-deps --force-recreate api
+    -f "$REPO_ROOT/deploy/compose.yaml" -f "$OVERRIDE" up -d --no-deps --force-recreate --build api
   ready=0
   for _ in $(seq 1 30); do
     if curl -fsS http://10.254.100.252:8088/health/ready >/dev/null; then ready=1; break; fi
