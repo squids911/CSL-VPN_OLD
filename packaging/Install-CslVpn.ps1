@@ -47,8 +47,25 @@ foreach ($service in $legacy) { Remove-ServiceRegistration $service.Name }
 Remove-ServiceRegistration 'CSL VPN Client'
 Remove-ServiceRegistration $serviceName
 
-# Replace an older SoftEther service registration with the bundled client.
-Remove-ServiceRegistration 'SEVPNCLIENT'
+# Remove the previous standard SoftEther Client installation, if the
+# existing SEVPNCLIENT service points to it. Do not delete unrelated folders.
+$legacySoftEtherDir = Join-Path $env:ProgramFiles 'SoftEther VPN Client'
+$legacySoftEtherExe = Join-Path $legacySoftEtherDir 'vpnclient_x64.exe'
+$existingSoftEther = Get-CimInstance Win32_Service -Filter "Name='SEVPNCLIENT'" -ErrorAction SilentlyContinue
+if ($existingSoftEther -and $existingSoftEther.PathName -like "*$legacySoftEtherDir*") {
+    $legacyService = Get-Service -Name 'SEVPNCLIENT' -ErrorAction SilentlyContinue
+    if ($legacyService -and $legacyService.Status -ne 'Stopped') {
+        Stop-Service -Name 'SEVPNCLIENT' -Force -ErrorAction SilentlyContinue
+    }
+    if (Test-Path $legacySoftEtherExe) {
+        Start-Process -FilePath $legacySoftEtherExe -ArgumentList '/uninstall' -WorkingDirectory $legacySoftEtherDir -Wait -WindowStyle Hidden
+    }
+    Remove-ServiceRegistration 'SEVPNCLIENT'
+    Remove-Item -Recurse -Force $legacySoftEtherDir -ErrorAction SilentlyContinue
+} else {
+    Remove-ServiceRegistration 'SEVPNCLIENT'
+}
+
 $softEtherInstall = Start-Process -FilePath $vpnClientExe -ArgumentList '/install' -WorkingDirectory $softEtherDir -Wait -PassThru -WindowStyle Hidden
 $softEtherService = Get-Service -Name 'SEVPNCLIENT' -ErrorAction SilentlyContinue
 if (-not $softEtherService) {

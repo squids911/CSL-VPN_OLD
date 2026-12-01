@@ -81,6 +81,18 @@ Copy-Item (Join-Path $PSScriptRoot 'Install-CslVpn.ps1') $stage
 Copy-Item (Join-Path $PSScriptRoot 'Uninstall-CslVpn.ps1') $stage
 Copy-Item (Join-Path $PSScriptRoot 'THIRD-PARTY-NOTICES.txt') $stage
 Copy-Item (Join-Path $PSScriptRoot 'THIRD-PARTY-LICENSE-SoftEther-Apache-2.0.txt') $stage
+
+foreach ($helperName in 'Install-CslVpn.ps1', 'Uninstall-CslVpn.ps1') {
+    $helperPath = Join-Path $PSScriptRoot $helperName
+    $tokens = $null
+    $parseErrors = $null
+    [System.Management.Automation.Language.Parser]::ParseFile($helperPath, [ref]$tokens, [ref]$parseErrors) | Out-Null
+    if ($parseErrors.Count -gt 0) {
+        $details = ($parseErrors | ForEach-Object { $_.Message }) -join '; '
+        throw "PowerShell syntax validation failed for $helperName: $details"
+    }
+}
+
 @"
 CSL VPN $Version
 
