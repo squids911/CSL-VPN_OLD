@@ -3,51 +3,37 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
 using CslVpn.Shared.Contracts;
+using CSL.Vpn.ControlPlane.Security;
 using Npgsql;
 using Xunit;
 
 namespace CSL.Vpn.IntegrationTests;
 
-/// <summary>
-/// Full lifecycle against the real API and a real PostgreSQL:
-/// code issuance, enrollment, single-session heartbeat, revocation, cleanup.
-/// </summary>
+/// <summary>Automatic password-authorized enrollment and device lifecycle against PostgreSQL.</summary>
 [Collection(ApiCollection.Name)]
 public sealed class EnrollmentFlowTests(ApiFixture fixture)
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+    private const string NetworkPassword = "Integration-network-password-2026!";
 
     [Fact]
     public async Task Full_enrollment_lifecycle()
     {
         using var client = fixture.CreateClient();
-
-        using (var denied = await client.PostAsync("/admin/enrollment-codes", content: null))
-        {
-            Assert.Equal(HttpStatusCode.Unauthorized, denied.StatusCode);
-        }
-
-        var code = await CreateCodeAsync(client);
-        Assert.Equal(22, code.Length);
+        await EnsureNetworkPasswordAsync();
 
         using (var badEnroll = await client.PostAsJsonAsync(
-            "/enroll", new EnrollRequest("wrong-code", "bad", null), JsonOptions))
+            "/enroll", new EnrollRequest("wrong-network-password", "bad", Guid.NewGuid()), JsonOptions))
         {
-            Assert.Equal(HttpStatusCode.BadRequest, badEnroll.StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden, badEnroll.StatusCode);
         }
 
         var deviceId = Guid.NewGuid();
         var enroll = await PostAsync<EnrollResponse>(
-            client, "/enroll", new EnrollRequest(code, "integration-test", deviceId));
+            client, "/enroll", new EnrollRequest(NetworkPassword, "integration-test", deviceId));
         Assert.Equal(deviceId, enroll.DeviceId);
         Assert.StartsWith("10.255.", enroll.Address);
         Assert.False(string.IsNullOrWhiteSpace(enroll.Credential));
-
-        using (var replay = await client.PostAsJsonAsync(
-            "/enroll", new EnrollRequest(code, "replay", null), JsonOptions))
-        {
-            Assert.Equal(HttpStatusCode.BadRequest, replay.StatusCode);
-        }
 
         var first = await PostWithBearerAsync<HeartbeatResponse>(client, "/session/heartbeat", enroll.Credential);
         var second = await PostWithBearerAsync<HeartbeatResponse>(client, "/session/heartbeat", enroll.Credential);
@@ -65,17 +51,20 @@ public sealed class EnrollmentFlowTests(ApiFixture fixture)
         using var afterRevoke = await client.SendAsync(
             BearerRequest(HttpMethod.Post, "/session/heartbeat", enroll.Credential));
         Assert.Equal(HttpStatusCode.Unauthorized, afterRevoke.StatusCode);
-    }
 
+        using var revokedEnroll = await client.PostAsJsonAsync(
+            "/enroll", new EnrollRequest(NetworkPassword, "integration-test", deviceId), JsonOptions);
+        Assert.Equal(HttpStatusCode.Forbidden, revokedEnroll.StatusCode);
+    }
 
     [Fact]
     public async Task Concurrent_heartbeat_and_revocation_never_leave_an_active_session()
     {
         using var client = fixture.CreateClient();
+        await EnsureNetworkPasswordAsync();
         var deviceId = Guid.NewGuid();
         var enroll = await PostAsync<EnrollResponse>(
-            client, "/enroll",
-            new EnrollRequest(await CreateCodeAsync(client), "revoke-race", deviceId));
+            client, "/enroll", new EnrollRequest(NetworkPassword, "revoke-race", deviceId));
 
         using var heartbeat = BearerRequest(HttpMethod.Post, "/session/heartbeat", enroll.Credential);
         using var revoke = AdminRequest(HttpMethod.Post, $"/admin/devices/{deviceId}/revoke");
@@ -106,25 +95,27 @@ public sealed class EnrollmentFlowTests(ApiFixture fixture)
     public async Task Two_devices_get_distinct_addresses()
     {
         using var client = fixture.CreateClient();
+        await EnsureNetworkPasswordAsync();
 
         var first = await PostAsync<EnrollResponse>(
-            client, "/enroll", new EnrollRequest(await CreateCodeAsync(client), "device-a", null));
+            client, "/enroll", new EnrollRequest(NetworkPassword, "device-a", Guid.NewGuid()));
         var second = await PostAsync<EnrollResponse>(
-            client, "/enroll", new EnrollRequest(await CreateCodeAsync(client), "device-b", null));
+            client, "/enroll", new EnrollRequest(NetworkPassword, "device-b", Guid.NewGuid()));
 
         Assert.NotEqual(first.Address, second.Address);
     }
 
     [Fact]
-    public async Task Reenroll_with_preserved_identity_keeps_address()
+    public async Task Reenroll_with_preserved_identity_keeps_address_and_rotates_credential()
     {
         using var client = fixture.CreateClient();
+        await EnsureNetworkPasswordAsync();
         var deviceId = Guid.NewGuid();
 
         var initial = await PostAsync<EnrollResponse>(
-            client, "/enroll", new EnrollRequest(await CreateCodeAsync(client), "device-c", deviceId));
+            client, "/enroll", new EnrollRequest(NetworkPassword, "device-c", deviceId));
         var renewed = await PostAsync<EnrollResponse>(
-            client, "/enroll", new EnrollRequest(await CreateCodeAsync(client), "device-c", deviceId));
+            client, "/enroll", new EnrollRequest(NetworkPassword, "device-c", deviceId));
 
         Assert.Equal(initial.Address, renewed.Address);
         Assert.NotEqual(initial.Credential, renewed.Credential);
@@ -134,12 +125,20 @@ public sealed class EnrollmentFlowTests(ApiFixture fixture)
         Assert.Equal(HttpStatusCode.Unauthorized, oldCredential.StatusCode);
     }
 
-    private async Task<string> CreateCodeAsync(HttpClient client)
+    private static async Task EnsureNetworkPasswordAsync()
     {
-        using var response = await client.SendAsync(AdminRequest(HttpMethod.Post, "/admin/enrollment-codes"));
-        response.EnsureSuccessStatusCode();
-        using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
-        return document.RootElement.GetProperty("code").GetString()!;
+        await using var dataSource = NpgsqlDataSource.Create(ApiFixture.ConnectionString);
+        var (salt, hash) = NetworkPasswordService.CreateVerifier(NetworkPassword);
+        await using var command = dataSource.CreateCommand("""
+            INSERT INTO network_settings (id, password_salt, password_hash)
+            VALUES (1, @salt, @hash)
+            ON CONFLICT (id) DO UPDATE SET password_salt = EXCLUDED.password_salt,
+                                           password_hash = EXCLUDED.password_hash,
+                                           password_updated_at = now()
+            """);
+        command.Parameters.AddWithValue("salt", salt);
+        command.Parameters.AddWithValue("hash", hash);
+        await command.ExecuteNonQueryAsync();
     }
 
     private static async Task<T> PostAsync<T>(HttpClient client, string path, object body)
