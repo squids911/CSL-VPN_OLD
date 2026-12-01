@@ -63,12 +63,22 @@ if [[ "$tag" == "$current_tag" ]]; then
   write_status "current" "Server is already running release $tag."
   exit 0
 fi
+if [[ "$tag" =~ ^v?([0-9]+)\.([0-9]+)\.([0-9]+)(\.([0-9]+))?$ \
+   && "$current_tag" =~ ^v?([0-9]+)\.([0-9]+)\.([0-9]+)(\.([0-9]+))?$ ]]; then
+  latest_version="$(python3 -c 'import re,sys; m=re.match(r"^v?(\\d+)\\.(\\d+)\\.(\\d+)(?:\\.(\\d+))?$",sys.argv[1]); print(".".join(str(int(x or 0)) for x in m.groups()))' "$tag")"
+  installed_version="$(python3 -c 'import re,sys; m=re.match(r"^v?(\\d+)\\.(\\d+)\\.(\\d+)(?:\\.(\\d+))?$",sys.argv[1]); print(".".join(str(int(x or 0)) for x in m.groups()))' "$current_tag")"
+  if dpkg --compare-versions "$latest_version" le "$installed_version"; then
+    write_status "current" "GitHub latest ($tag) is not newer than the installed release ($current_tag); refusing downgrade."
+    exit 0
+  fi
+fi
 
 version="${tag#v}"
 image_tag="deploy-api:$version"
 source_dir="$RELEASE_ROOT/$tag"
 archive="$RELEASE_ROOT/$tag.tar.gz"
-if [[ ! -d "$source_dir" ]]; then
+if [[ ! -f "$source_dir/src/CSL.Vpn.ControlPlane/Dockerfile" ]]; then
+  rm -rf "$source_dir"
   write_status "downloading" "Downloading server source for $tag..."
   curl -fsSL --retry 3 --retry-delay 2 "https://api.github.com/repos/$REPOSITORY/tarball/$tag" -o "$archive"
   mkdir -p "$source_dir"
