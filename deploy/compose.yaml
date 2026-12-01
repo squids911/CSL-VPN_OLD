@@ -45,7 +45,7 @@ services:
       # RADIUS auth facade: SoftEther runs on this host, so loopback only.
       - '127.0.0.1:${RADIUS_PORT:-1812}:1812/udp'
     volumes:
-      - /var/lib/csl-vpn-updater:/var/lib/csl-vpn-updater
+      - /var/lib/csl-vpn-updater/api:/var/lib/csl-vpn-updater
     security_opt:
       - no-new-privileges:true
     cap_drop:
