@@ -1,44 +1,32 @@
 # CSL VPN Windows Client
 
-Windows client is split into:
+Windows client components:
+- CSLVpn.Service — Windows service running as LocalSystem.
+- CSLVpn.Tray — per-user system-tray application.
+- CSLVpn.Client.Core — shared management API and identity logic.
 
-- **CSLVpn.Service** — privileged Windows service; owns device identity, management enrollment, heartbeat, connection lifecycle, and engine processes.
-- **CSLVpn.Tray** — interactive system-tray shell; it will communicate with the service over restricted local IPC and must not own VPN credentials.
-- **CSLVpn.Client.Core** — management API client, protocol/transport models, and device credential helpers.
+Target: Windows 10/11 and Windows Server x64, .NET 10 self-contained deployment.
 
-Target: Windows 10/11 and Windows Server x64, .NET 10 LTS (CI resolves the latest servicing SDK).
+## Installer
 
-## Implemented
+The release pipeline creates a self-contained CSL-VPN-Setup-<version>-win-x64.exe using Inno Setup. It installs the service and tray under Program Files, creates the service with delayed automatic start as LocalSystem, configures restart recovery, and optionally starts the tray at interactive logon.
 
-- HTTPS-only management API client.
-- Client-generated 256-bit device credential and stable random device identity fingerprint.
-- Device identity and credential persisted using Windows DPAPI (CurrentUser scope under the Windows service account).
-- Service enrollment against the management API; identity is saved before the first network request so retry/reinstall keeps the same device identity.
-- Idempotent server enrollment returns the same VPN address for the same fingerprint and credential.
-- Self-contained Windows x64 publish jobs for service and tray.
+The wizard optionally accepts a one-time enrollment code. The code is stored in ProgramData with an ACL limited to SYSTEM and local Administrators, is never passed on a command line or embedded in the installer, and is deleted after successful enrollment.
 
-## Not implemented yet
+The installer removes the legacy CSL VPN Agent and CSL VPN Client service registrations and the old Program Files\CSL VPN\agent directory. It deliberately preserves C:\ProgramData\CSL VPN so upgrades do not silently destroy device identity. It does not remove the separately installed SoftEther service/driver.
 
-The client does not establish a VPN tunnel yet. SoftEther and WireGuard engine adapters, service/tray IPC, connection orchestration, session heartbeat once a data plane is active, and signed installer/updater are still in progress.
+## Current capability boundary
 
-## Management API
+This installer packages the current management-plane client. Windows data-plane engines, restricted service/tray IPC, and end-to-end VPN connectivity are not yet complete in this branch. Installation and service startup must not be interpreted as a connected VPN tunnel.
 
-The Core API client supports device profile retrieval, SoftEther session lease creation, heartbeat renewal, and explicit session disconnect. Session leases are control-plane state only; they do not provision a SoftEther account or establish a data-plane tunnel.
+## Enrollment and identity
 
-## First enrollment configuration
+The management endpoint defaults to https://v.csl.by/. A one-time bootstrap code can be entered during setup. The service stores its persistent identity and device credential using Windows DPAPI under the LocalSystem account. Do not copy identity files between machines.
 
-Create a one-time enrollment code through the admin API for the device name, then set machine-level environment variables before starting the service:
-
-- `CSLVPN_SERVER_URL=https://v.csl.by/`
-- `CSLVPN_BOOTSTRAP_TOKEN=<64-character one-time enrollment code>`
-
-The bootstrap token is a single-use, expiring 64-character hex code bound to the device name and is required only for first enrollment. Do not bake it into the MSI or distribute it in a shared client package. The service runs under its Windows service account and protects the persistent identity with DPAPI.
-
-## Build on Windows
+## Local build
 
 ```powershell
-dotnet build .\src\CSLVpn.Service\CSLVpn.Service.csproj -c Release
-dotnet build .\src\CSLVpn.Tray\CSLVpn.Tray.csproj -c Release
-dotnet publish .\src\CSLVpn.Service\CSLVpn.Service.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true
-dotnet publish .\src\CSLVpn.Tray\CSLVpn.Tray.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true
+dotnet publish .\src\CSLVpn.Service\CSLVpn.Service.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o .\installer\payload\service
+dotnet publish .\src\CSLVpn.Tray\CSLVpn.Tray.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o .\installer\payload\tray
+iscc .\installer\CSLVpn.iss
 ```
