@@ -84,7 +84,6 @@ public sealed class SoftEtherIpBindingService(
                 "SoftEther Access List priorities 1 and 2 are reserved for CSL device IP binding; move conflicting administrator rules to priority 3 or higher.");
         }
 
-        var existingNotes = managed.Select(rule => rule.Note_utf).ToHashSet(StringComparer.Ordinal);
         var desiredNotes = new HashSet<string>(StringComparer.Ordinal);
 
         // Add the deny rule first for a new identity. The allow /32 has a
@@ -97,14 +96,26 @@ public sealed class SoftEtherIpBindingService(
             desiredNotes.Add(denyNote);
             desiredNotes.Add(allowNote);
 
-            if (!existingNotes.Contains(denyNote))
+            var denyRules = managed.Where(rule => rule.Note_utf == denyNote).ToList();
+            if (denyRules.Count != 1 || !Matches(denyRules[0], username, "0.0.0.0", "0.0.0.0", discard: true, priority: 2))
             {
+                foreach (var oldRule in denyRules)
+                {
+                    await DeleteAccessRuleAsync(client, oldRule.Id_u32, cancellationToken);
+                }
+
                 await AddAccessRuleAsync(client, BuildRule(username, denyNote, discard: true,
                     sourceAddress: "0.0.0.0", sourceMask: "0.0.0.0", priority: 2), cancellationToken);
             }
 
-            if (!existingNotes.Contains(allowNote))
+            var allowRules = managed.Where(rule => rule.Note_utf == allowNote).ToList();
+            if (allowRules.Count != 1 || !Matches(allowRules[0], username, device.Address, "255.255.255.255", discard: false, priority: 1))
             {
+                foreach (var oldRule in allowRules)
+                {
+                    await DeleteAccessRuleAsync(client, oldRule.Id_u32, cancellationToken);
+                }
+
                 await AddAccessRuleAsync(client, BuildRule(username, allowNote, discard: false,
                     sourceAddress: device.Address, sourceMask: "255.255.255.255", priority: 1), cancellationToken);
             }
@@ -179,6 +190,16 @@ public sealed class SoftEtherIpBindingService(
 
         await CallAsync(client, "SetHubAdminOptions",
             new { HubName_str = _hubName, AdminOptionList = options }, cancellationToken);
+
+        var verified = await CallAsync(client, "GetHubAdminOptions",
+            new { HubName_str = _hubName, AdminOptionList = Array.Empty<object>() }, cancellationToken);
+        var arpEnabled = verified.GetProperty("AdminOptionList").EnumerateArray().Any(item =>
+            item.GetProperty("Name_str").GetString() == ArpOptionName &&
+            item.GetProperty("Value_u32").GetUInt32() == 1);
+        if (!arpEnabled)
+        {
+            throw new InvalidOperationException("SoftEther did not confirm ApplyIPv4AccessListOnArpPacket=1.");
+        }
     }
 
     private async Task<List<DeviceAddress>> LoadReservedDevicesAsync(CancellationToken cancellationToken)
@@ -224,6 +245,16 @@ public sealed class SoftEtherIpBindingService(
         await CallAsync(client, "DeleteAccess",
             new { HubName_str = _hubName, Id_u32 = id }, cancellationToken);
     }
+
+    private static bool Matches(
+        AccessRule rule, string username, string sourceAddress, string sourceMask, bool discard, uint priority) =>
+        rule.Active_bool &&
+        !rule.IsIPv6_bool &&
+        rule.SrcUsername_str == username &&
+        rule.SrcIpAddress_ip == sourceAddress &&
+        rule.SrcSubnetMask_ip == sourceMask &&
+        rule.Discard_bool == discard &&
+        rule.Priority_u32 == priority;
 
     private async Task<JsonElement> CallAsync(
         HttpClient client, string method, object parameters, CancellationToken cancellationToken)
@@ -278,5 +309,11 @@ public sealed class SoftEtherIpBindingService(
         [JsonPropertyName("Id_u32")] public uint Id_u32 { get; set; }
         [JsonPropertyName("Note_utf")] public string Note_utf { get; set; } = "";
         [JsonPropertyName("Priority_u32")] public uint Priority_u32 { get; set; }
+        [JsonPropertyName("Active_bool")] public bool Active_bool { get; set; }
+        [JsonPropertyName("IsIPv6_bool")] public bool IsIPv6_bool { get; set; }
+        [JsonPropertyName("Discard_bool")] public bool Discard_bool { get; set; }
+        [JsonPropertyName("SrcUsername_str")] public string SrcUsername_str { get; set; } = "";
+        [JsonPropertyName("SrcIpAddress_ip")] public string SrcIpAddress_ip { get; set; } = "";
+        [JsonPropertyName("SrcSubnetMask_ip")] public string SrcSubnetMask_ip { get; set; } = "";
     }
 }
