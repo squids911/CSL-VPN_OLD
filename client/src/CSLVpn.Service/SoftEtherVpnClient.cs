@@ -38,7 +38,7 @@ public sealed class SoftEtherVpnClient(IConfiguration configuration, ILogger<Sof
             throw new InvalidOperationException("Transport must be explicitly configured as tcp or udp; Automatic is not enabled until both modes are integration-tested.");
 
         var nicList = await RunAsync(["NicList"], cancellationToken);
-        if (!Regex.IsMatch(nicList, @"(?im)^\s*" + Regex.Escape(AdapterName) + @"\s*$"))
+        if (!Regex.IsMatch(nicList, @"(?im)^\s*" + Regex.Escape(AdapterName) + @"\s*(?:\||$)"))
             await RunAsync([$"NicCreate {AdapterName}"], cancellationToken);
 
         var accountList = await RunAsync(["AccountList"], cancellationToken);
@@ -95,7 +95,7 @@ public sealed class SoftEtherVpnClient(IConfiguration configuration, ILogger<Sof
         throw new TimeoutException("SoftEther did not establish a VPN session within 60 seconds. Last status: " + SanitizeOutput(lastStatus));
     }
 
-    private async Task RunAsync(string[] commands, CancellationToken cancellationToken)
+    private async Task<string> RunAsync(string[] commands, CancellationToken cancellationToken)
     {
         var directory = GetRestrictedCommandDirectory();
         var scriptPath = Path.Combine(directory, $"{Guid.NewGuid():N}.txt");
@@ -137,6 +137,7 @@ public sealed class SoftEtherVpnClient(IConfiguration configuration, ILogger<Sof
             var stderr = await stderrTask;
             if (process.ExitCode != 0)
                 throw new InvalidOperationException($"SoftEther vpncmd failed (exit {process.ExitCode}): {SanitizeOutput(stdout + Environment.NewLine + stderr)}");
+            return stdout + Environment.NewLine + stderr;
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
