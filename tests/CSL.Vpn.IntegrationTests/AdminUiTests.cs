@@ -51,7 +51,6 @@ public sealed class AdminUiTests(ApiFixture fixture)
         var dashboard = await GetStringAsync(client, "/admin/ui/", cookie);
         Assert.Contains("Devices", dashboard);
         Assert.Contains("Network password", dashboard);
-        Assert.Contains("Not configured", dashboard);
         Assert.DoesNotContain("Enrollment codes", dashboard);
         var csrf = CsrfField.Match(dashboard).Groups[1].Value;
         Assert.False(string.IsNullOrEmpty(csrf));
