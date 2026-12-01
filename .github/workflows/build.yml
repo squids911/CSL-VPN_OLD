@@ -2,7 +2,7 @@ name: build
 
 on:
   push:
-    branches: [main, develop]
+    branches: [main, develop, 'feature/*']
   pull_request:
     branches: [main, develop]
   workflow_dispatch:
@@ -32,7 +32,7 @@ jobs:
         run: |
           mkdir -p dist
           CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o dist/cslvpn-server ./cmd/cslvpn-server
-      - name: Build VPN host DHCP agent Linux x64
+      - name: Build VPN host agent Linux x64
         working-directory: server
         run: CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o dist/cslvpn-vpn-agent ./cmd/cslvpn-vpn-agent
       - name: Build server container
@@ -61,13 +61,45 @@ jobs:
         run: dotnet build .\client\src\CSLVpn.Service\CSLVpn.Service.csproj -c Release
       - name: Build tray
         run: dotnet build .\client\src\CSLVpn.Tray\CSLVpn.Tray.csproj -c Release
-      - name: Publish Windows x64 service
-        run: dotnet publish .\client\src\CSLVpn.Service\CSLVpn.Service.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o .\artifacts\service
-      - name: Publish Windows x64 tray
-        run: dotnet publish .\client\src\CSLVpn.Tray\CSLVpn.Tray.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o .\artifacts\tray
+      - name: Publish self-contained Windows x64 service
+        run: dotnet publish .\client\src\CSLVpn.Service\CSLVpn.Service.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o .\client\installer\payload\service
+      - name: Publish self-contained Windows x64 tray
+        run: dotnet publish .\client\src\CSLVpn.Tray\CSLVpn.Tray.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o .\client\installer\payload\tray
+      - name: Download pinned SoftEther VPN Client 4.44 Build 9807
+        shell: pwsh
+        run: |
+          $url = "https://github.com/SoftEtherVPN/SoftEtherVPN_Stable/releases/download/v4.44-9807-rtm/softether-vpnclient-v4.44-9807-rtm-2025.04.16-windows-x86_x64-intel.exe"
+          $dir = ".\client\installer\payload\softether"
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          $file = Join-Path $dir "softether-vpnclient-v4.44-9807-rtm-2025.04.16-windows-x86_x64-intel.exe"
+          Invoke-WebRequest -Uri $url -OutFile $file
+          $expectedSize = 56249368
+          $actualSize = (Get-Item $file).Length
+          if ($actualSize -ne $expectedSize) { throw "Unexpected SoftEther package size: $actualSize" }
+          $hash = (Get-FileHash $file -Algorithm SHA256).Hash.ToLowerInvariant()
+          "SHA256  $(Split-Path $file -Leaf)  $hash" | Set-Content ".\client\installer\payload\softether\SHA256SUMS.txt" -Encoding ascii
+      - name: Install Inno Setup
+        run: choco install innosetup --yes --no-progress
+      - name: Compile Windows installer
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { throw "Inno Setup compiler not found: $iscc" }
+          & $iscc /Qp .\client\installer\CSLVpn.iss
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed with exit code $LASTEXITCODE" }
+      - name: Create installer checksum
+        shell: pwsh
+        run: |
+          $installer = Get-ChildItem .\client\artifacts\CSL-VPN-Setup-*-win-x64.exe | Select-Object -First 1
+          if (-not $installer) { throw "Installer EXE was not created" }
+          $hash = (Get-FileHash $installer.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  $($installer.Name)" | Set-Content "$($installer.FullName).sha256" -Encoding ascii
       - uses: actions/upload-artifact@v4
         with:
-          name: cslvpn-windows-x64
-          path: .\artifacts
+          name: cslvpn-windows-installer-x64
+          path: |
+            client/artifacts/CSL-VPN-Setup-*-win-x64.exe
+            client/artifacts/CSL-VPN-Setup-*-win-x64.exe.sha256
+            client/installer/payload/softether/SHA256SUMS.txt
           if-no-files-found: error
           retention-days: 30
