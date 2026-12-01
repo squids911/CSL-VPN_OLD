@@ -70,6 +70,24 @@ begin
     MsgBox('CSL VPN requires 64-bit Windows 10, Windows 11, or Windows Server.', mbCriticalError, MB_OK);
 end;
 
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  OldScript, PowerShellExe, Parameters: String;
+  ResultCode: Integer;
+begin
+  Result := '';
+  OldScript := ExpandConstant('{app}\Uninstall-CslVpn.ps1');
+  if FileExists(OldScript) then
+  begin
+    PowerShellExe := ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe');
+    Parameters := '-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + OldScript + '"';
+    if not Exec(PowerShellExe, Parameters, ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, ResultCode) then
+      Result := 'Could not stop the previous CSL VPN services before upgrading.'
+    else if ResultCode <> 0 then
+      Result := 'The previous CSL VPN services could not be removed. Reboot and retry setup.';
+  end;
+end;
+
 procedure InitializeWizard;
 begin
   EnrollmentPage := CreateInputQueryPage(wpReady,
