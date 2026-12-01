@@ -37,6 +37,7 @@ public sealed class MigrationRunnerTests(ApiFixture fixture)
         {
             ("0001_initial.sql", 1L),
             ("0002_exclude_gateway.sql", 1L),
+            ("0003_device_ip_binding.sql", 1L),
         }, rows);
     }
 
@@ -56,6 +57,6 @@ public sealed class MigrationRunnerTests(ApiFixture fixture)
             applied.Add(reader.GetString(0));
         }
 
-        Assert.Equal(new[] { "0001_initial.sql", "0002_exclude_gateway.sql" }, applied);
+        Assert.Equal(new[] { "0001_initial.sql", "0002_exclude_gateway.sql", "0003_device_ip_binding.sql" }, applied);
     }
 }
