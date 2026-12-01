@@ -125,6 +125,17 @@ public sealed class ForwardedIpTrustTests
         Assert.Equal("203.0.113.20", ClientIpPartitionKey.Get(context, "203.0.113.21"));
     }
 
+
+    [Fact]
+    public void Trusted_proxy_matches_ipv4_mapped_ipv6_peer_address()
+    {
+        var context = new DefaultHttpContext();
+        context.Connection.RemoteIpAddress = IPAddress.Parse("::ffff:127.0.0.1");
+        context.Request.Headers["X-Forwarded-For"] = "198.51.100.55";
+
+        Assert.Equal("198.51.100.55", ClientIpPartitionKey.Get(context, "127.0.0.1"));
+    }
+
     [Fact]
     public void Trusted_proxy_uses_last_valid_forwarded_hop()
     {
