@@ -2,7 +2,7 @@
 
 Updated: 2026-12-01  
 Active branch: `develop`  
-Reviewed HEAD: `690c6ba839ee9321ca1f2d05c8d25a8d1675a3f0`
+Reviewed base HEAD: `690c6ba839ee9321ca1f2d05c8d25a8d1675a3f0`
 
 This document describes code present in the repository. It does not imply that a component has been deployed or validated against the live VPN host.
 
@@ -34,14 +34,15 @@ This document describes code present in the repository. It does not imply that a
 ### Windows client (.NET 10)
 
 - Separate `CSLVpn.Client.Core`, `CSLVpn.Service`, and `CSLVpn.Tray` projects.
-- HTTPS-only management API client for enrollment, device profile, session start, heartbeat, and disconnect.
+- HTTPS-only management API client for enrollment, device profile, ready-only SoftEther credentials, session start, heartbeat, and disconnect.
 - Client-generated persistent device identity and 256-bit credential protected with Windows DPAPI.
 - Windows Service performs first enrollment and validates device ID, assigned address, VPN prefix, MAC, active status, and provisioning-ready status.
+- After provisioning becomes ready, Service retrieves the per-device SoftEther username/password over HTTPS and validates device ownership, auth type, username, and password format. Secrets remain inside the Service process and are not logged or sent to Tray.
 - Tray application is currently a shell; restricted Service/Tray IPC is not implemented.
 
 ## Not implemented / not verified
 
-- The Windows Service does not yet retrieve/use the SoftEther credentials endpoint or launch a SoftEther client connection.
+- The Windows Service does not yet launch a SoftEther client connection or configure/verify the virtual Ethernet adapter.
 - No completed Windows SoftEther adapter/engine integration or verified Ethernet frame forwarding.
 - No completed end-to-end L2 connectivity test between two Windows clients.
 - No automatic transport selection/fallback or reconnect supervisor.
@@ -50,7 +51,7 @@ This document describes code present in the repository. It does not imply that a
 - No device recovery/re-enrollment flow for lost/corrupt local identity.
 - No admin web UI, signed installer/updater, code signing, or production packaging.
 - No production threat-model review, load test, or recovery test evidence.
-- The CI workflow exists, but its latest run has not been verified as successful in this status update.
+- The CI workflow exists; its latest run must be checked before treating these changes as build-verified.
 - The pinned SoftEther `vpncmd` command syntax and stdin behavior still require validation against the installed 4.44 Build 9807 binary.
 
 ## API contract snapshot
@@ -82,12 +83,11 @@ This document describes code present in the repository. It does not imply that a
 
 ## Next implementation milestones
 
-1. **Windows Service ↔ management API completion:** fetch SoftEther credentials only after provisioning-ready, validate response identity, and avoid logging secrets.
-2. **SoftEther client lifecycle:** locate/configure the pinned client, create or validate the isolated virtual adapter/account, connect/disconnect, and report precise state.
-3. **Session supervision:** create/renew/release server leases in sync with actual engine state; reconnect after network changes and service restart.
-4. **Restricted IPC + Tray:** define a versioned named-pipe protocol, ACL it to the service identity and interactive user, and keep secrets inside the Service.
-5. **Integration tests:** two Windows clients, L2 broadcast/unicast, no default route, TCP/UDP behavior, sleep/resume, server restart, and provisioning failure recovery.
-6. **WireGuard, admin UI, packaging, security review, and release gates.**
+1. **SoftEther Windows engine adapter:** configure the pinned client and isolated virtual adapter; connect using credentials already fetched by Service; never expose secrets to Tray.
+2. **Session supervision:** create/renew/release server leases in sync with actual engine state; reconnect after network changes and service restart.
+3. **Restricted IPC + Tray:** define a versioned named-pipe protocol, ACL it to the service identity and interactive user, and keep secrets inside the Service.
+4. **Integration tests:** two Windows clients, L2 broadcast/unicast, no default route, TCP/UDP behavior, sleep/resume, server restart, and provisioning failure recovery.
+5. **WireGuard, admin UI, packaging, security review, and release gates.**
 
 ## Build baselines
 
