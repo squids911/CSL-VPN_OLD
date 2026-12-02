@@ -183,7 +183,7 @@ CSL VPN $Version
 
 Single x64 installer containing the CSL VPN Service, Tray, and SoftEther VPN Client 4.44 Build 9807 RTM.
 Run as Administrator. At first Windows logon, enter the network password in the CSL VPN tray menu to register this device automatically.
-The service runs before logon and keeps the tunnel active after enrollment.
+The service runs before logon. If the administrator enables the tunnel, the service maintains it after enrollment.
 Device identity is preserved by default when uninstalling.
 "@ | Set-Content -Path (Join-Path $stage 'README.txt') -Encoding utf8
 
