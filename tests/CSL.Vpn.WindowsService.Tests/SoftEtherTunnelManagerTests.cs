@@ -35,20 +35,14 @@ public sealed class SoftEtherTunnelManagerTests
     }
 
     [Fact]
-    public void Password_arguments_request_radius_auth_without_embedding_the_secret()
-    {
-        var args = SoftEtherTunnelManager.BuildPasswordArguments("CSLVPN");
-        Assert.Equal("AccountPasswordSet CSLVPN /TYPE:radius", args);
-        Assert.DoesNotContain("/PASSWORD:", args);
-        Assert.DoesNotContain("secret-token", args);
-    }
-
-    [Fact]
-    public void Password_is_supplied_twice_for_softether_confirmation()
+    public void Password_arguments_use_the_documented_switch_and_radius_authentication()
     {
         const string credential = "private-test-value";
-        Assert.Equal($"private-test-value{Environment.NewLine}private-test-value",
-            SoftEtherTunnelManager.BuildPasswordInput(credential));
+        var args = SoftEtherTunnelManager.BuildPasswordArguments("CSLVPN", credential);
+
+        Assert.Equal("AccountPasswordSet CSLVPN /PASSWORD:private-test-value /TYPE:radius", args);
+        Assert.Contains("/PASSWORD:private-test-value", args);
+        Assert.Contains("/TYPE:radius", args);
     }
 
     [Fact]

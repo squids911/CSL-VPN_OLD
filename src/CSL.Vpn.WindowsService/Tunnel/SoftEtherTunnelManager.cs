@@ -11,8 +11,8 @@ public enum TunnelLinkStatus
 
 /// <summary>
 /// Drives the bundled SoftEther VPN Client so the machine joins the L2
-/// segment on hub "CSL". The control-plane credential is supplied as the
-/// RADIUS password over stdin and is never placed on the process command line.
+/// segment on hub "CSL". The control-plane credential is supplied using
+/// SoftEther's documented /PASSWORD switch for RADIUS authentication.
 /// </summary>
 public sealed class SoftEtherTunnelManager(
     ILogger<SoftEtherTunnelManager> logger,
@@ -128,11 +128,8 @@ public sealed class SoftEtherTunnelManager(
     public static string BuildAccountNicSetArguments(string account, string nic) =>
         $"AccountNicSet {account} /NICNAME:{nic}";
 
-    public static string BuildPasswordArguments(string account) =>
-        $"AccountPasswordSet {account} /TYPE:radius";
-
-    public static string BuildPasswordInput(string credential) =>
-        $"{credential}{Environment.NewLine}{credential}";
+    public static string BuildPasswordArguments(string account, string credential) =>
+        $"AccountPasswordSet {account} /PASSWORD:{credential} /TYPE:radius";
 
     public static string BuildNetshArguments(string adapterDisplayName, string address, string mask) =>
         $"interface ipv4 set address name=\"{adapterDisplayName}\" source=static address={address} mask={mask} gateway=none store=persistent";
@@ -202,11 +199,8 @@ public sealed class SoftEtherTunnelManager(
 
     private async Task SetPasswordAsync(string credential, CancellationToken cancellationToken)
     {
-        // vpncmd prompts for the password and its confirmation. Feed both
-        // lines over stdin so the credential never appears in process arguments.
-        var result = await RunVpnCmdWithInputAsync(
-            BuildPasswordArguments(AccountName),
-            BuildPasswordInput(credential),
+        var result = await RunVpnCmdAsync(
+            BuildPasswordArguments(AccountName, credential),
             cancellationToken);
         if (result.ExitCode != 0)
         {
@@ -261,12 +255,8 @@ public sealed class SoftEtherTunnelManager(
     private async Task<CommandResult> RunVpnCmdAsync(string command, CancellationToken cancellationToken) =>
         await RunAsync(VpnCmdPath, $"/client localhost /cmd {command}", cancellationToken);
 
-    private async Task<CommandResult> RunVpnCmdWithInputAsync(
-        string command, string standardInput, CancellationToken cancellationToken) =>
-        await RunAsync(VpnCmdPath, $"/client localhost /cmd {command}", cancellationToken, standardInput);
-
     internal static async Task<CommandResult> RunAsync(
-        string fileName, string arguments, CancellationToken cancellationToken, string? standardInput = null)
+        string fileName, string arguments, CancellationToken cancellationToken)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(CommandTimeout);
@@ -276,7 +266,6 @@ public sealed class SoftEtherTunnelManager(
             StartInfo = new ProcessStartInfo(fileName, arguments)
             {
                 WorkingDirectory = Path.GetDirectoryName(fileName) ?? Environment.CurrentDirectory,
-                RedirectStandardInput = true,
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
                 UseShellExecute = false,
@@ -288,11 +277,6 @@ public sealed class SoftEtherTunnelManager(
         var stdout = process.StandardOutput.ReadToEndAsync(cancellationToken);
         var stderr = process.StandardError.ReadToEndAsync(cancellationToken);
 
-        if (standardInput is not null)
-        {
-            await process.StandardInput.WriteLineAsync(standardInput.AsMemory(), cancellationToken);
-        }
-        process.StandardInput.Close();
         try
         {
             await process.WaitForExitAsync(timeout.Token);
@@ -300,7 +284,7 @@ public sealed class SoftEtherTunnelManager(
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
             try { process.Kill(entireProcessTree: true); } catch (InvalidOperationException) { }
-            throw new TimeoutException($"Command '{fileName} {arguments}' timed out after {CommandTimeout}.");
+            throw new TimeoutException($"Process '{Path.GetFileName(fileName)}' timed out after {CommandTimeout}.");
         }
 
         return new CommandResult(process.ExitCode, $"{await stdout}\n{await stderr}");
