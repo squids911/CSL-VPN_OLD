@@ -17,3 +17,15 @@ secrets/
 # Editor / OS noise
 .DS_Store
 Thumbs.db
+
+# Local build artifacts and audit snapshots
+/artifacts/
+/cslvpn-audit/
+/cslvpn-audit.zip
+
+# Local legacy installer and downloaded vendor payloads
+/installer/
+/vendor/
+
+# Packaging build output
+/packaging/out/

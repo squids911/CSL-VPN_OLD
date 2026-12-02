@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Net.NetworkInformation;
 
 namespace CSL.Vpn.WindowsService.Tunnel;
 
@@ -29,6 +30,7 @@ public sealed class SoftEtherTunnelManager(
     public string Hub => configuration["Tunnel:Hub"] ?? "CSL";
     public string NicName => configuration["Tunnel:NicName"] ?? "CSLVPN";
     public string AccountName => configuration["Tunnel:AccountName"] ?? "CSLVPN";
+    public string Gateway => configuration["Tunnel:Gateway"] ?? "none";
 
     public string SubnetMask => configuration["Tunnel:SubnetMask"] ?? "255.255.252.0";
     public string SoftEtherDir => configuration["Tunnel:SoftEtherDir"] ?? @"C:\Program Files\CSL VPN\softether";
@@ -37,10 +39,20 @@ public sealed class SoftEtherTunnelManager(
     {
         get
         {
-            var x64Path = Path.Combine(SoftEtherDir, "vpncmd_x64.exe");
-            return File.Exists(x64Path) ? x64Path : Path.Combine(SoftEtherDir, "vpncmd.exe");
+            var is64Bit = Environment.Is64BitOperatingSystem;
+            var preferred = Path.Combine(SoftEtherDir, GetVpnCmdExecutableName(is64Bit));
+            if (File.Exists(preferred))
+            {
+                return preferred;
+            }
+
+            var fallback = is64Bit ? "vpncmd.exe" : "vpncmd_x64.exe";
+            return Path.Combine(SoftEtherDir, fallback);
         }
     }
+
+    public static string GetVpnCmdExecutableName(bool is64BitOperatingSystem) =>
+        is64BitOperatingSystem ? "vpncmd_x64.exe" : "vpncmd.exe";
 
     /// <summary>The display name SoftEther gives the virtual NIC.</summary>
     public string AdapterDisplayName => $"VPN Client Adapter - {NicName}";
@@ -134,8 +146,15 @@ public sealed class SoftEtherTunnelManager(
     public static string BuildPasswordInput(string credential) =>
         $"{credential}{Environment.NewLine}{credential}";
 
-    public static string BuildNetshArguments(string adapterDisplayName, string address, string mask) =>
-        $"interface ipv4 set address name=\"{adapterDisplayName}\" source=static address={address} mask={mask} gateway=none store=persistent";
+    public static string BuildNetshArguments(string adapterName, string address, string mask, string gateway)
+    {
+        var gatewayArgument = string.IsNullOrWhiteSpace(gateway) ||
+                              gateway.Equals("none", StringComparison.OrdinalIgnoreCase)
+            ? "gateway=none"
+            : $"gateway={gateway} gwmetric=1";
+
+        return $"interface ipv4 set address name=\"{adapterName}\" source=static address={address} mask={mask} {gatewayArgument} store=persistent";
+    }
 
     private async Task EnsureClientServiceAsync(CancellationToken cancellationToken)
     {
@@ -246,15 +265,29 @@ public sealed class SoftEtherTunnelManager(
         return TunnelLinkStatus.Disconnected;
     }
 
+    private string GetWindowsAdapterName()
+    {
+        foreach (var adapter in NetworkInterface.GetAllNetworkInterfaces())
+        {
+            if (string.Equals(adapter.Description, AdapterDisplayName, StringComparison.OrdinalIgnoreCase))
+            {
+                return adapter.Name;
+            }
+        }
+
+        throw new InvalidOperationException($"Windows network adapter '{AdapterDisplayName}' was not found.");
+    }
+
     private async Task ConfigureAddressAsync(string address, CancellationToken cancellationToken)
     {
+        var adapterName = GetWindowsAdapterName();
         var result = await RunAsync(
             "netsh.exe",
-            BuildNetshArguments(AdapterDisplayName, address, SubnetMask),
+            BuildNetshArguments(adapterName, address, SubnetMask, Gateway),
             cancellationToken);
         if (result.ExitCode != 0)
         {
-            throw new InvalidOperationException($"Configuring {address} on '{AdapterDisplayName}' failed: {result.Output.Trim()}");
+            throw new InvalidOperationException($"Configuring {address} on '{adapterName}' failed: {result.Output.Trim()}");
         }
     }
 
