@@ -146,8 +146,15 @@ public sealed class SoftEtherTunnelManager(
     public static string BuildPasswordInput(string credential) =>
         $"{credential}{Environment.NewLine}{credential}";
 
-    public static string BuildNetshArguments(string adapterDisplayName, string address, string mask) =>
-        $"interface ipv4 set address name=\"{adapterDisplayName}\" source=static address={address} mask={mask} gateway=none store=persistent";
+    public static string BuildNetshArguments(string adapterName, string address, string mask, string gateway)
+    {
+        var gatewayArgument = string.IsNullOrWhiteSpace(gateway) ||
+                              gateway.Equals("none", StringComparison.OrdinalIgnoreCase)
+            ? "gateway=none"
+            : $"gateway={gateway} gwmetric=1";
+
+        return $"interface ipv4 set address name=\"{adapterName}\" source=static address={address} mask={mask} {gatewayArgument} store=persistent";
+    }
 
     private async Task EnsureClientServiceAsync(CancellationToken cancellationToken)
     {
