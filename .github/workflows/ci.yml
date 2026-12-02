@@ -93,6 +93,13 @@ jobs:
           dotnet-version: 10.0.x
       - name: Validate server updater shell scripts
         run: bash -n deploy/update-server.sh deploy/install-updater.sh
+      - name: Ensure updater rollback never drops or restores the database
+        shell: bash
+        run: |
+          if grep -Eiq 'DROP[[:space:]]+DATABASE|CREATE[[:space:]]+DATABASE|pg_restore' deploy/update-server.sh; then
+            echo "Unsafe database-destructive rollback command found in updater."
+            exit 1
+          fi
       - name: Integration tests (API + real PostgreSQL)
         run: dotnet test tests/CSL.Vpn.IntegrationTests/CSL.Vpn.IntegrationTests.csproj --configuration Release
         env:
