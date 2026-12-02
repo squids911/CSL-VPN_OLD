@@ -60,6 +60,11 @@ Source: "{#StageDir}\THIRD-PARTY-LICENSE-SoftEther-Apache-2.0.txt"; DestDir: "{a
 Name: "{autoprograms}\CSL VPN\CSL VPN"; Filename: "{app}\tray\CSL.Vpn.WindowsTray.exe"; WorkingDir: "{app}"; IconFilename: "{app}\tray\CSL.Vpn.WindowsTray.exe"
 Name: "{autoprograms}\CSL VPN\Uninstall CSL VPN"; Filename: "{uninstallexe}"
 
+[Run]
+; Inno Setup displays a checked post-install checkbox unless the user clears it.
+; Silent installs skip the interactive launch; HKLM Run still starts the tray at logon.
+Filename: "{app}\tray\CSL.Vpn.WindowsTray.exe"; Description: "Launch CSL VPN"; Flags: postinstall nowait skipifsilent
+
 [UninstallRun]
 Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File ""{app}\Uninstall-CslVpn.ps1"""; Flags: runhidden waituntilterminated; RunOnceId: "CSL-VPN-Uninstall"
 
