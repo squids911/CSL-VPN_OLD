@@ -30,6 +30,13 @@ services:
       ConnectionStrings__Postgres: 'Host=db;Port=5432;Database=${POSTGRES_DB};Username=${POSTGRES_USER};Password=${POSTGRES_PASSWORD};Timeout=5;Command Timeout=10'
       AdminApiKey: ${ADMIN_API_KEY:?Set ADMIN_API_KEY in deploy/.env}
       Radius__SharedSecret: ${RADIUS_SHARED_SECRET:?Set RADIUS_SHARED_SECRET in deploy/.env}
+      SoftEther__Enabled: ${SOFTETHER_IP_BINDING_ENABLED:-false}
+      SoftEther__ApiUrl: ${SOFTETHER_API_URL:-https://10.254.100.252:443/api/}
+      SoftEther__HubName: ${SOFTETHER_HUB_NAME:-CSL}
+      SoftEther__AdminPassword: ${SOFTETHER_ADMIN_PASSWORD:-}
+      RateLimiting__TrustedProxyIp: ${TRUSTED_PROXY_IP:-10.254.100.251}
+      Updater__RequestPath: /var/lib/csl-vpn-updater/request
+      Updater__StatePath: /var/lib/csl-vpn-updater/status.json
     depends_on:
       db:
         condition: service_healthy
@@ -37,6 +44,8 @@ services:
       - '${API_BIND_ADDRESS:-10.254.100.252}:${API_PORT:-8088}:8080'
       # RADIUS auth facade: SoftEther runs on this host, so loopback only.
       - '127.0.0.1:${RADIUS_PORT:-1812}:1812/udp'
+    volumes:
+      - /var/lib/csl-vpn-updater/api:/var/lib/csl-vpn-updater
     security_opt:
       - no-new-privileges:true
     cap_drop:

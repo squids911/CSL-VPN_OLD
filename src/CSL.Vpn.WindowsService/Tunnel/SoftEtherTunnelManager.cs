@@ -43,14 +43,19 @@ public sealed class SoftEtherTunnelManager(
 
     public string AccountName => configuration["Tunnel:AccountName"] ?? "CSLVPN";
 
-    public string Gateway => configuration["Tunnel:Gateway"] ?? "10.255.0.1";
-
     public string SubnetMask => configuration["Tunnel:SubnetMask"] ?? "255.255.252.0";
 
     public string SoftEtherDir =>
-        configuration["Tunnel:SoftEtherDir"] ?? @"C:\Program Files\SoftEther VPN Client";
+        configuration["Tunnel:SoftEtherDir"] ?? @"C:\Program Files\CSL VPN\softether";
 
-    private string VpnCmdPath => Path.Combine(SoftEtherDir, "vpncmd.exe");
+    private string VpnCmdPath
+    {
+        get
+        {
+            var x64Path = Path.Combine(SoftEtherDir, "vpncmd_x64.exe");
+            return File.Exists(x64Path) ? x64Path : Path.Combine(SoftEtherDir, "vpncmd.exe");
+        }
+    }
 
     /// <summary>The display name SoftEther gives the virtual NIC.</summary>
     public string AdapterDisplayName => $"VPN Client Adapter - {NicName}";
@@ -76,6 +81,11 @@ public sealed class SoftEtherTunnelManager(
             if (fingerprint == _appliedFingerprint && status == TunnelLinkStatus.Connected)
             {
                 return true;
+            }
+
+            if (status == TunnelLinkStatus.Connected)
+            {
+                await RunVpnCmdAsync($"AccountDisconnect {AccountName}", cancellationToken);
             }
 
             await EnsureClientServiceAsync(cancellationToken);
@@ -129,11 +139,23 @@ public sealed class SoftEtherTunnelManager(
     public static string BuildAccountCreateArguments(string account, string server, string hub, Guid deviceId, string nic) =>
         $"AccountCreate {account} /SERVER:{server} /HUB:{hub} /USERNAME:{deviceId} /NICNAME:{nic}";
 
-    public static string BuildPasswordArguments(string account, string credential) =>
-        $"AccountPasswordSet {account} /PASSWORD:{credential} /TYPE:radius";
+    public static string BuildAccountSetArguments(string account, string server, string hub) =>
+        $"AccountSet {account} /SERVER:{server} /HUB:{hub}";
 
-    public static string BuildNetshArguments(string adapterDisplayName, string address, string mask, string gateway) =>
-        $"interface ip set address name=\"{adapterDisplayName}\" static {address} {mask} {gateway} 1";
+    public static string BuildAccountUsernameSetArguments(string account, Guid deviceId) =>
+        $"AccountUsernameSet {account} /USERNAME:{deviceId}";
+
+    public static string BuildAccountNicSetArguments(string account, string nic) =>
+        $"AccountNicSet {account} /NICNAME:{nic}";
+
+    public static string BuildAccountDetailArguments(string account) =>
+        $"AccountDetailSet {account} /NOTRACK:yes";
+
+    public static string BuildPasswordArguments(string account) =>
+        $"AccountPasswordSet {account} /TYPE:radius";
+
+    public static string BuildNetshArguments(string adapterDisplayName, string address, string mask) =>
+        $"interface ipv4 set address name=\"{adapterDisplayName}\" source=static address={address} mask={mask} gateway=none store=persistent";
 
     private async Task EnsureClientServiceAsync(CancellationToken cancellationToken)
     {
@@ -170,22 +192,42 @@ public sealed class SoftEtherTunnelManager(
     private async Task EnsureAccountAsync(Guid deviceId, CancellationToken cancellationToken)
     {
         var list = await RunVpnCmdAsync("AccountList", cancellationToken);
-        if (SoftEtherOutput.ListContains(list.Output, AccountName))
+        if (!SoftEtherOutput.ListContains(list.Output, AccountName))
         {
-            return;
+            var create = await RunVpnCmdAsync(
+                BuildAccountCreateArguments(AccountName, Server, Hub, deviceId, NicName), cancellationToken);
+            if (create.ExitCode != 0)
+            {
+                throw new InvalidOperationException($"AccountCreate failed: {create.Output.Trim()}");
+            }
         }
 
-        var create = await RunVpnCmdAsync(
-            BuildAccountCreateArguments(AccountName, Server, Hub, deviceId, NicName), cancellationToken);
-        if (create.ExitCode != 0)
+        await RunRequiredVpnCmdAsync(
+            BuildAccountSetArguments(AccountName, Server, Hub), "AccountSet", cancellationToken);
+        await RunRequiredVpnCmdAsync(
+            BuildAccountUsernameSetArguments(AccountName, deviceId), "AccountUsernameSet", cancellationToken);
+        await RunRequiredVpnCmdAsync(
+            BuildAccountNicSetArguments(AccountName, NicName), "AccountNicSet", cancellationToken);
+        await RunRequiredVpnCmdAsync(
+            BuildAccountDetailArguments(AccountName), "AccountDetailSet", cancellationToken);
+    }
+
+    private async Task RunRequiredVpnCmdAsync(
+        string command, string operation, CancellationToken cancellationToken)
+    {
+        var result = await RunVpnCmdAsync(command, cancellationToken);
+        if (result.ExitCode != 0)
         {
-            throw new InvalidOperationException($"AccountCreate failed: {create.Output.Trim()}");
+            throw new InvalidOperationException($"{operation} failed: {result.Output.Trim()}");
         }
     }
 
     private async Task SetPasswordAsync(string credential, CancellationToken cancellationToken)
     {
-        var result = await RunVpnCmdAsync(BuildPasswordArguments(AccountName, credential), cancellationToken);
+        // Omitting /PASSWORD makes vpncmd prompt for the password. Feed it over
+        // redirected stdin so the credential never appears in the process command line.
+        var result = await RunVpnCmdWithInputAsync(
+            BuildPasswordArguments(AccountName), credential, cancellationToken);
         if (result.ExitCode != 0)
         {
             throw new InvalidOperationException("AccountPasswordSet failed.");
@@ -228,7 +270,7 @@ public sealed class SoftEtherTunnelManager(
     {
         var result = await RunAsync(
             "netsh.exe",
-            BuildNetshArguments(AdapterDisplayName, address, SubnetMask, Gateway),
+            BuildNetshArguments(AdapterDisplayName, address, SubnetMask),
             cancellationToken);
         if (result.ExitCode != 0)
         {
@@ -239,7 +281,12 @@ public sealed class SoftEtherTunnelManager(
     private async Task<CommandResult> RunVpnCmdAsync(string command, CancellationToken cancellationToken) =>
         await RunAsync(VpnCmdPath, $"/client localhost /cmd {command}", cancellationToken);
 
-    internal static async Task<CommandResult> RunAsync(string fileName, string arguments, CancellationToken cancellationToken)
+    private async Task<CommandResult> RunVpnCmdWithInputAsync(
+        string command, string standardInput, CancellationToken cancellationToken) =>
+        await RunAsync(VpnCmdPath, $"/client localhost /cmd {command}", cancellationToken, standardInput);
+
+    internal static async Task<CommandResult> RunAsync(
+        string fileName, string arguments, CancellationToken cancellationToken, string? standardInput = null)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(CommandTimeout);
@@ -248,6 +295,8 @@ public sealed class SoftEtherTunnelManager(
         {
             StartInfo = new ProcessStartInfo(fileName, arguments)
             {
+                WorkingDirectory = Path.GetDirectoryName(fileName) ?? Environment.CurrentDirectory,
+                RedirectStandardInput = true,
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
                 UseShellExecute = false,
@@ -258,6 +307,12 @@ public sealed class SoftEtherTunnelManager(
         process.Start();
         var stdout = process.StandardOutput.ReadToEndAsync(cancellationToken);
         var stderr = process.StandardError.ReadToEndAsync(cancellationToken);
+
+        if (standardInput is not null)
+        {
+            await process.StandardInput.WriteLineAsync(standardInput.AsMemory(), cancellationToken);
+        }
+        process.StandardInput.Close();
         try
         {
             await process.WaitForExitAsync(timeout.Token);
@@ -277,8 +332,27 @@ public sealed class SoftEtherTunnelManager(
 /// <summary>Tolerant parsers for vpncmd's human-readable output.</summary>
 public static class SoftEtherOutput
 {
-    public static bool ListContains(string output, string name) =>
-        output.Contains(name, StringComparison.OrdinalIgnoreCase);
+    public static bool ListContains(string output, string name)
+    {
+        if (string.IsNullOrWhiteSpace(output) || string.IsNullOrWhiteSpace(name))
+        {
+            return false;
+        }
+
+        foreach (var line in output.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
+        {
+            foreach (var cell in line.Split('|', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+            {
+                if (string.Equals(cell, name, StringComparison.OrdinalIgnoreCase)
+                    || cell.EndsWith($" - {name}", StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
 
     public static bool IsConnected(string output) =>
         output.Contains("Connection Completed", StringComparison.OrdinalIgnoreCase)

@@ -2,7 +2,10 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using CslVpn.Shared.Contracts;
+using CSL.Vpn.ControlPlane;
+using CSL.Vpn.ControlPlane.Security;
 using Npgsql;
+using Microsoft.AspNetCore.Http;
 using Xunit;
 
 namespace CSL.Vpn.IntegrationTests;
@@ -33,15 +36,23 @@ public sealed class AddressPoolTests(ApiFixture fixture)
     {
         using var client = fixture.CreateClient();
 
-        using var codeRequest = new HttpRequestMessage(HttpMethod.Post, "/admin/enrollment-codes");
-        codeRequest.Headers.Add("X-Admin-Key", ApiFixture.AdminKey);
-        using var codeResponse = await client.SendAsync(codeRequest);
-        codeResponse.EnsureSuccessStatusCode();
-        using var codeDocument = JsonDocument.Parse(await codeResponse.Content.ReadAsStringAsync());
-        var code = codeDocument.RootElement.GetProperty("code").GetString()!;
+        const string networkPassword = "Pool-test-network-password-2026!";
+        var (salt, hash) = NetworkPasswordService.CreateVerifier(networkPassword);
+        await using (var settings = new NpgsqlDataSourceBuilder(ApiFixture.ConnectionString).Build())
+        await using (var save = settings.CreateCommand("""
+            INSERT INTO network_settings (id, password_salt, password_hash)
+            VALUES (1, @salt, @hash)
+            ON CONFLICT (id) DO UPDATE SET password_salt = EXCLUDED.password_salt,
+                                           password_hash = EXCLUDED.password_hash
+            """))
+        {
+            save.Parameters.AddWithValue("salt", salt);
+            save.Parameters.AddWithValue("hash", hash);
+            await save.ExecuteNonQueryAsync();
+        }
 
         using var enrollResponse = await client.PostAsJsonAsync(
-            "/enroll", new EnrollRequest(code, "pool-test", null));
+            "/enroll", new EnrollRequest(networkPassword, "pool-test", Guid.NewGuid()));
         enrollResponse.EnsureSuccessStatusCode();
         var enroll = await enrollResponse.Content.ReadFromJsonAsync<EnrollResponse>(
             new JsonSerializerOptions(JsonSerializerDefaults.Web));
@@ -53,9 +64,9 @@ public sealed class AddressPoolTests(ApiFixture fixture)
 }
 
 /// <summary>
-/// /enroll is limited to 30 requests per minute per client IP (partitioned by
-/// the first X-Forwarded-For hop set by the reverse proxy). A fresh partition
-/// key isolates this test from every other test's traffic.
+/// The forwarded value must be a valid IP and is used only when the direct
+/// peer matches the configured trusted proxy. The dedicated unit tests below
+/// verify that an untrusted peer cannot choose its rate-limit partition.
 /// </summary>
 [Collection(ApiCollection.Name)]
 public sealed class RateLimitingTests(ApiFixture fixture)
@@ -63,9 +74,8 @@ public sealed class RateLimitingTests(ApiFixture fixture)
     [Fact]
     public async Task Enroll_is_rate_limited_per_client_ip()
     {
-        using var client = fixture.CreateClient();
-        var partitionKey = $"test-{Guid.NewGuid():N}";
-
+        using var isolatedFactory = fixture.WithWebHostBuilder(_ => { });
+        using var client = isolatedFactory.CreateClient();
         HttpStatusCode lastStatus = default;
         var tooManyRequests = 0;
         string? rejectionBody = null;
@@ -73,8 +83,7 @@ public sealed class RateLimitingTests(ApiFixture fixture)
         for (var attempt = 0; attempt < 31; attempt++)
         {
             using var request = new HttpRequestMessage(HttpMethod.Post, "/enroll");
-            request.Headers.Add("X-Forwarded-For", partitionKey);
-            request.Content = JsonContent.Create(new EnrollRequest("wrong-code", "rl", null));
+            request.Content = JsonContent.Create(new EnrollRequest("wrong-network-password", "rl", Guid.NewGuid()));
             using var response = await client.SendAsync(request);
 
             lastStatus = response.StatusCode;
@@ -94,14 +103,12 @@ public sealed class RateLimitingTests(ApiFixture fixture)
     [Fact]
     public async Task Heartbeat_is_rate_limited_per_client_ip()
     {
-        using var client = fixture.CreateClient();
-        var partitionKey = $"test-{Guid.NewGuid():N}";
-
+        using var isolatedFactory = fixture.WithWebHostBuilder(_ => { });
+        using var client = isolatedFactory.CreateClient();
         var tooManyRequests = 0;
         for (var attempt = 0; attempt < 121; attempt++)
         {
             using var request = new HttpRequestMessage(HttpMethod.Post, "/session/heartbeat");
-            request.Headers.Add("X-Forwarded-For", partitionKey);
             request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", "wrong");
             using var response = await client.SendAsync(request);
             if (response.StatusCode == HttpStatusCode.TooManyRequests)
@@ -111,5 +118,40 @@ public sealed class RateLimitingTests(ApiFixture fixture)
         }
 
         Assert.Equal(1, tooManyRequests);
+    }
+}
+
+/// <summary>Forwarded addresses are trusted only when the direct peer is the configured proxy.</summary>
+public sealed class ForwardedIpTrustTests
+{
+    [Fact]
+    public void Untrusted_peer_cannot_choose_rate_limit_partition_with_forwarded_header()
+    {
+        var context = new DefaultHttpContext();
+        context.Connection.RemoteIpAddress = IPAddress.Parse("203.0.113.20");
+        context.Request.Headers["X-Forwarded-For"] = "198.51.100.77";
+
+        Assert.Equal("203.0.113.20", ClientIpPartitionKey.Get(context, "203.0.113.21"));
+    }
+
+
+    [Fact]
+    public void Trusted_proxy_matches_ipv4_mapped_ipv6_peer_address()
+    {
+        var context = new DefaultHttpContext();
+        context.Connection.RemoteIpAddress = IPAddress.Parse("::ffff:127.0.0.1");
+        context.Request.Headers["X-Forwarded-For"] = "198.51.100.55";
+
+        Assert.Equal("198.51.100.55", ClientIpPartitionKey.Get(context, "127.0.0.1"));
+    }
+
+    [Fact]
+    public void Trusted_proxy_uses_last_valid_forwarded_hop()
+    {
+        var context = new DefaultHttpContext();
+        context.Connection.RemoteIpAddress = IPAddress.Parse("127.0.0.1");
+        context.Request.Headers["X-Forwarded-For"] = "192.0.2.10, 198.51.100.44";
+
+        Assert.Equal("198.51.100.44", ClientIpPartitionKey.Get(context, "127.0.0.1"));
     }
 }

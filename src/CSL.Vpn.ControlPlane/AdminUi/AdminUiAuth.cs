@@ -1,5 +1,8 @@
+using System.Net;
 using System.Security.Cryptography;
 using System.Text;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Configuration;
 
 namespace CSL.Vpn.ControlPlane.AdminUi;
 
@@ -13,6 +16,38 @@ public static class AdminUiAuth
 {
     public const string CookieName = "csl_admin_ui";
     public static readonly TimeSpan SessionLifetime = TimeSpan.FromHours(12);
+
+    /// <summary>
+    /// Returns true for direct HTTPS requests or HTTPS terminated by the
+    /// explicitly trusted reverse proxy. Forwarded headers from other peers
+    /// are ignored so a client cannot downgrade the Secure cookie policy.
+    /// </summary>
+    public static bool IsSecureRequest(HttpContext http, IConfiguration configuration)
+    {
+        if (http.Request.IsHttps)
+        {
+            return true;
+        }
+
+        var trustedProxyText = configuration["RateLimiting:TrustedProxyIp"];
+        if (!IPAddress.TryParse(trustedProxyText, out var trustedProxy)
+            || http.Connection.RemoteIpAddress is not { } remote)
+        {
+            return false;
+        }
+
+        if (trustedProxy.IsIPv4MappedToIPv6) trustedProxy = trustedProxy.MapToIPv4();
+        if (remote.IsIPv4MappedToIPv6) remote = remote.MapToIPv4();
+        if (!remote.Equals(trustedProxy))
+        {
+            return false;
+        }
+
+        return string.Equals(
+            http.Request.Headers["X-Forwarded-Proto"].ToString(),
+            "https",
+            StringComparison.OrdinalIgnoreCase);
+    }
 
     private const string SessionScope = "csl-admin-ui-v1";
     private const string CsrfScope = "csl-admin-csrf";

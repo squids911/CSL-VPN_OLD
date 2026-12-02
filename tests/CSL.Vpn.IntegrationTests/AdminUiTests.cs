@@ -9,8 +9,8 @@ using Xunit;
 namespace CSL.Vpn.IntegrationTests;
 
 /// <summary>
-/// The operator UI at /admin/ui: cookie login, CSRF enforcement, code
-/// creation, revocation — verified end to end against the real API and DB.
+/// The operator UI at /admin/ui: cookie login, CSRF enforcement, network
+/// password configuration, device management and revocation — tested end to end.
 /// </summary>
 [Collection(ApiCollection.Name)]
 public sealed class AdminUiTests(ApiFixture fixture)
@@ -19,21 +19,19 @@ public sealed class AdminUiTests(ApiFixture fixture)
         new("name=\"csrf\" value=\"([^\"]+)\"", RegexOptions.Compiled);
 
     [Fact]
-    public async Task Full_ui_flow_login_create_code_revoke()
+    public async Task Full_ui_flow_login_set_network_password_and_manage_device()
     {
         using var client = fixture.CreateClient(new WebApplicationFactoryClientOptions
         {
             AllowAutoRedirect = false,
         });
 
-        // No cookie -> redirect to the login page.
         using (var anonymous = await client.GetAsync("/admin/ui/"))
         {
             Assert.Equal(HttpStatusCode.Redirect, anonymous.StatusCode);
             Assert.Equal("/admin/ui/login", anonymous.Headers.Location?.ToString());
         }
 
-        // Wrong key -> 401, no session cookie.
         using (var wrong = await client.PostAsync("/admin/ui/login",
             new FormUrlEncodedContent(new Dictionary<string, string> { ["key"] = "wrong" })))
         {
@@ -41,91 +39,177 @@ public sealed class AdminUiTests(ApiFixture fixture)
             Assert.False(wrong.Headers.Contains("Set-Cookie"));
         }
 
-        // Right key -> session cookie + redirect to the dashboard.
         string cookie;
         using (var login = await client.PostAsync("/admin/ui/login",
             new FormUrlEncodedContent(new Dictionary<string, string> { ["key"] = ApiFixture.AdminKey })))
         {
             Assert.Equal(HttpStatusCode.Redirect, login.StatusCode);
-            cookie = login.Headers.GetValues("Set-Cookie").Single().Split(';')[0];
+            var setCookie = login.Headers.GetValues("Set-Cookie").Single();
+            Assert.False(setCookie.Contains("secure", StringComparison.OrdinalIgnoreCase));
+            cookie = setCookie.Split(';')[0];
             Assert.StartsWith("csl_admin_ui=", cookie);
         }
 
-        // Dashboard with the cookie -> 200, contains the CSRF token.
         var dashboard = await GetStringAsync(client, "/admin/ui/", cookie);
         Assert.Contains("Devices", dashboard);
+        Assert.Contains("Network password", dashboard);
+        Assert.Contains("Server updates", dashboard);
+        Assert.DoesNotContain("Enrollment codes", dashboard);
         var csrf = CsrfField.Match(dashboard).Groups[1].Value;
         Assert.False(string.IsNullOrEmpty(csrf));
 
-        // Creating a code without CSRF -> 400.
+        const string networkPassword = "Short8!x";
         using (var noCsrf = await client.SendAsync(WithCookie(
-            new HttpRequestMessage(HttpMethod.Post, "/admin/ui/codes")
+            new HttpRequestMessage(HttpMethod.Post, "/admin/ui/network-password")
             {
-                Content = new FormUrlEncodedContent(new Dictionary<string, string> { ["expiresInMinutes"] = "30" }),
+                Content = new FormUrlEncodedContent(new Dictionary<string, string>
+                {
+                    ["networkPassword"] = networkPassword,
+                    ["confirmPassword"] = networkPassword,
+                }),
             }, cookie)))
         {
             Assert.Equal(HttpStatusCode.BadRequest, noCsrf.StatusCode);
         }
 
-        // With CSRF -> the code is shown once on the resulting page...
-        string code;
-        using (var created = await client.SendAsync(WithCookie(
-            new HttpRequestMessage(HttpMethod.Post, "/admin/ui/codes")
+        using (var mismatch = await client.SendAsync(WithCookie(
+            new HttpRequestMessage(HttpMethod.Post, "/admin/ui/network-password")
             {
                 Content = new FormUrlEncodedContent(new Dictionary<string, string>
                 {
-                    ["expiresInMinutes"] = "30",
                     ["csrf"] = csrf,
+                    ["networkPassword"] = networkPassword,
+                    ["confirmPassword"] = "not-the-same-password",
                 }),
             }, cookie)))
         {
-            Assert.Equal(HttpStatusCode.OK, created.StatusCode);
-            var html = await created.Content.ReadAsStringAsync();
-            Assert.Contains("shown once", html);
-            code = Regex.Match(html, "class=\"code\">([^<]+)<").Groups[1].Value;
-            Assert.Equal(22, code.Length);
+            Assert.Equal(HttpStatusCode.BadRequest, mismatch.StatusCode);
         }
 
-        // ...and the code actually works on the public endpoint.
+        using (var saved = await client.SendAsync(WithCookie(
+            new HttpRequestMessage(HttpMethod.Post, "/admin/ui/network-password")
+            {
+                Content = new FormUrlEncodedContent(new Dictionary<string, string>
+                {
+                    ["csrf"] = csrf,
+                    ["networkPassword"] = networkPassword,
+                    ["confirmPassword"] = networkPassword,
+                }),
+            }, cookie)))
+        {
+            Assert.Equal(HttpStatusCode.Redirect, saved.StatusCode);
+        }
+
+        var deviceId = Guid.NewGuid();
+        using (var wrongPassword = await client.PostAsJsonAsync(
+            "/enroll", new EnrollRequest("incorrect-network-password", "ui-test", Guid.NewGuid())))
+        {
+            Assert.Equal(HttpStatusCode.Forbidden, wrongPassword.StatusCode);
+        }
+
         var enrollResponse = await client.PostAsJsonAsync(
-            "/enroll", new EnrollRequest(code, "ui-test", null));
+            "/enroll", new EnrollRequest(networkPassword, "ui-test", deviceId));
         enrollResponse.EnsureSuccessStatusCode();
         var enroll = await enrollResponse.Content.ReadFromJsonAsync<EnrollResponse>(
             new JsonSerializerOptions(JsonSerializerDefaults.Web));
         Assert.NotNull(enroll);
 
-        // Revoke the device through the UI.
+        using (var onlineHeartbeat = new HttpRequestMessage(HttpMethod.Post, "/session/heartbeat"))
+        {
+            onlineHeartbeat.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", enroll.Credential);
+            using var onlineHeartbeatResponse = await client.SendAsync(onlineHeartbeat);
+            Assert.Equal(HttpStatusCode.OK, onlineHeartbeatResponse.StatusCode);
+        }
+
         var dashboard2 = await GetStringAsync(client, "/admin/ui/", cookie);
+        Assert.Contains("● Online", dashboard2);
+        Assert.Contains(enroll.DeviceId.ToString(), dashboard2);
+        Assert.Contains("data-rdp=", dashboard2);
+        Assert.Contains("/admin/ui/admin.js", dashboard2);
         var csrf2 = CsrfField.Match(dashboard2).Groups[1].Value;
+
+        using (var rename = await client.SendAsync(WithCookie(
+            new HttpRequestMessage(HttpMethod.Post, $"/admin/ui/devices/{enroll.DeviceId}/name")
+            {
+                Content = new FormUrlEncodedContent(new Dictionary<string, string>
+                {
+                    ["csrf"] = csrf2,
+                    ["displayName"] = "Renamed UI device",
+                }),
+            }, cookie)))
+        {
+            Assert.Equal(HttpStatusCode.Redirect, rename.StatusCode);
+        }
+
+        var renamedDashboard = await GetStringAsync(client, "/admin/ui/", cookie);
+        Assert.Contains("Renamed UI device", renamedDashboard);
+        var rdp = await client.SendAsync(WithCookie(
+            new HttpRequestMessage(HttpMethod.Get, $"/admin/ui/devices/{enroll.DeviceId}/rdp"), cookie));
+        Assert.Equal(HttpStatusCode.OK, rdp.StatusCode);
+        Assert.Contains($"full address:s:{enroll.Address}", await rdp.Content.ReadAsStringAsync());
+
+        var logs = await client.SendAsync(WithCookie(
+            new HttpRequestMessage(HttpMethod.Get, $"/admin/ui/devices/{enroll.DeviceId}/logs"), cookie));
+        Assert.Equal(HttpStatusCode.OK, logs.StatusCode);
+        Assert.Contains("Connection logs", await logs.Content.ReadAsStringAsync());
+
+        var csrfAfterRename = CsrfField.Match(renamedDashboard).Groups[1].Value;
         using (var revoke = await client.SendAsync(WithCookie(
             new HttpRequestMessage(HttpMethod.Post, $"/admin/ui/devices/{enroll.DeviceId}/revoke")
             {
-                Content = new FormUrlEncodedContent(new Dictionary<string, string> { ["csrf"] = csrf2 }),
+                Content = new FormUrlEncodedContent(new Dictionary<string, string> { ["csrf"] = csrfAfterRename }),
             }, cookie)))
         {
             Assert.Equal(HttpStatusCode.Redirect, revoke.StatusCode);
         }
 
-        // The revoked device can no longer heartbeat.
         using var heartbeat = new HttpRequestMessage(HttpMethod.Post, "/session/heartbeat");
         heartbeat.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", enroll.Credential);
         using var heartbeatResponse = await client.SendAsync(heartbeat);
         Assert.Equal(HttpStatusCode.Unauthorized, heartbeatResponse.StatusCode);
 
-        // A tampered cookie is rejected.
-        using var tampered = await client.SendAsync(
-            WithCookie(new HttpRequestMessage(HttpMethod.Get, "/admin/ui/"), cookie[..^2] + "xx"));
+        var separator = cookie.IndexOf('.', StringComparison.Ordinal);
+        Assert.True(separator > 0 && separator + 1 < cookie.Length);
+        var signatureIndex = separator + 1;
+        var replacement = cookie[signatureIndex] == 'A' ? 'B' : 'A';
+        var tamperedCookie = cookie[..signatureIndex] + replacement + cookie[(signatureIndex + 1)..];
+        using var noCookieClient = fixture.CreateClient(new WebApplicationFactoryClientOptions
+        {
+            AllowAutoRedirect = false,
+            HandleCookies = false,
+        });
+        using var tampered = await noCookieClient.SendAsync(
+            WithCookie(new HttpRequestMessage(HttpMethod.Get, "/admin/ui/"), tamperedCookie));
         Assert.Equal(HttpStatusCode.Redirect, tampered.StatusCode);
     }
 
     [Fact]
-    public async Task Login_is_rate_limited()
+    public async Task Login_over_https_sets_secure_cookie()
     {
         using var client = fixture.CreateClient(new WebApplicationFactoryClientOptions
         {
             AllowAutoRedirect = false,
         });
-        var partitionKey = $"ui-test-{Guid.NewGuid():N}";
+
+        using var request = new HttpRequestMessage(HttpMethod.Post, new Uri("https://localhost/admin/ui/login"))
+        {
+            Content = new FormUrlEncodedContent(new Dictionary<string, string> { ["key"] = ApiFixture.AdminKey }),
+        };
+        using var login = await client.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.Redirect, login.StatusCode);
+        var setCookie = login.Headers.GetValues("Set-Cookie").Single();
+        Assert.True(setCookie.Contains("secure", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public async Task Login_is_rate_limited()
+    {
+        using var isolatedFactory = fixture.WithWebHostBuilder(_ => { });
+        using var client = isolatedFactory.CreateClient(new WebApplicationFactoryClientOptions
+        {
+            AllowAutoRedirect = false,
+        });
 
         var tooMany = 0;
         for (var attempt = 0; attempt < 11; attempt++)
@@ -134,7 +218,6 @@ public sealed class AdminUiTests(ApiFixture fixture)
             {
                 Content = new FormUrlEncodedContent(new Dictionary<string, string> { ["key"] = "wrong" }),
             };
-            request.Headers.Add("X-Forwarded-For", partitionKey);
             using var response = await client.SendAsync(request);
             if (response.StatusCode == HttpStatusCode.TooManyRequests)
             {

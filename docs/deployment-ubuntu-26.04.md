@@ -6,10 +6,11 @@ This runbook deploys only the current management-plane scaffold. It does not cre
 
 - Ubuntu/API host: `10.254.100.252`.
 - Nginx Proxy Manager: `10.254.100.251`.
-- NPM upstream: HTTP `10.254.100.252:8088`.
+- NPM: `10.254.100.251`; API upstream is HTTP `10.254.100.252:8088`.
 - PostgreSQL is private to the Docker network and has no host-published port.
 - Do not forward TCP 8088 or 5432 from the router to the Internet.
-- SoftEther currently uses `10.254.100.252:443`. Leave the public 443 forwarding and SoftEther unchanged while requesting an HTTP-01 certificate. To serve HTTPS from NPM later, public TCP 443 must reach NPM; resolve that port conflict as a separate change.
+- The Windows client uses `https://v.csl.by` for enrollment and heartbeats. Public TCP 443 must therefore reach NPM (`10.254.100.251`), not the SoftEther host. SoftEther clients use TCP 5555 (`10.254.100.252:5555`); its local TCP 443 listener may remain enabled but will no longer be reachable through the public 443 NAT rule.
+- Keep the existing UDP forwarding only after verifying which UDP port SoftEther is actually listening on. Do not assume the planned port 28457 is active without checking `ss -lunp`.
 
 ## Prerequisites
 
@@ -32,7 +33,7 @@ cp deploy/.env.example deploy/.env
 openssl rand -hex 32
 ```
 
-Edit `deploy/.env`: replace `POSTGRES_PASSWORD` and `ADMIN_API_KEY` with generated random hex values. Do not commit or send this file. The hex format avoids connection-string delimiter characters. `ADMIN_API_KEY` guards the `/admin` surface (enrollment codes, device revocation).
+Edit `deploy/.env`: replace `POSTGRES_PASSWORD` and `ADMIN_API_KEY` with generated random hex values. Do not commit or send this file. The hex format avoids connection-string delimiter characters. `ADMIN_API_KEY` guards the `/admin` surface (device listing and revocation). The shared network password for automatic device enrollment is configured separately in `/admin/ui`.
 
 Validate the Compose configuration and start the services:
 
@@ -188,3 +189,61 @@ addresses; otherwise LAN-bound traffic can be masqueraded too.
       proxy_set_header X-Forwarded-Proto $scheme;
   }
   ```
+
+## Per-device static IPv4 binding (SoftEther Access List)
+
+The control plane can enforce a permanent per-device source IPv4 binding in
+Virtual Hub `CSL`. The RADIUS User-Name is the device GUID, so SoftEther's
+Access List can scope packet rules to that authenticated session:
+
+- `PASS`, priority `1`, `SRCUSERNAME=<device-guid>`,
+  `SRCIP=<reserved-address>/32`.
+- `DISCARD`, priority `2`, `SRCUSERNAME=<device-guid>`,
+  `SRCIP=0.0.0.0/0`.
+
+SoftEther evaluates the lower numeric priority first. The exact /32 is thus
+permitted, and every other IPv4 source address for that GUID is discarded.
+The reconciler owns only rules whose note starts with
+`CSL-IP-BINDING:v1:`; unrelated administrator rules are preserved. It
+rejects priority collisions with non-managed rules at priorities 1 or 2.
+
+The reconciler uses SoftEther's HTTPS JSON-RPC endpoint at `/api/`, not
+vpncmd or a shell command. It also sets the Virtual Hub admin option
+`ApplyIPv4AccessListOnArpPacket=1`, so the IPv4 source policy is applied to
+ARP sender addresses as well. This is required to stop a client from claiming
+another device's address using ARP.
+
+### Enablement
+
+1. Confirm that the SoftEther management JSON-RPC API is reachable from the
+   API container at `https://10.254.100.252:443/api/`.
+2. Ensure the SoftEther server certificate is trusted by the API container.
+   Do not disable TLS certificate validation or use a permissive callback.
+3. Set the Virtual Hub administrator password and place it in the root-only
+   `deploy/.env` file as `SOFTETHER_ADMIN_PASSWORD`.
+4. Set `SOFTETHER_IP_BINDING_ENABLED=true` in `deploy/.env`.
+5. Recreate the API container. On startup the service clears each active
+   device's policy-ready marker, enables ARP filtering, reconciles the
+   per-GUID rules, then marks devices ready. RADIUS rejects logins for
+   devices whose current IP policy has not been successfully synchronized.
+
+The reconciler checks every 15 seconds. It adds the deny rule before the
+allow rule for new devices, replaces obsolete address rules, and removes
+managed rules for revoked or no-longer-reserved devices. It never uses the
+RADIUS or SoftEther administrator password in a process command line.
+
+There are two Access List entries per enrolled device (up to 2,044 entries
+for the 1,022-address pool), below SoftEther's 4,096-entry limit. If the hub
+already contains non-managed rules at priorities 1 or 2, reconciliation
+fails closed until those rules are reviewed and moved to a lower precedence
+(i.e. larger numeric priority). Do not bulk-replace the hub's Access List.
+
+### Verification still required on the live server
+
+After enabling, verify via SoftEther's `EnumAccess` API that every active
+GUID has exactly one allow /32 and one deny-all rule, and that
+`ApplyIPv4AccessListOnArpPacket` is enabled. Then test with two real VPN
+clients: the assigned address must work, a different unused pool address must
+be dropped, and an ARP claim for the other client's address must not pass.
+The repository changes do not apply settings to the live VPN server until
+the feature is enabled and the API container is redeployed.
