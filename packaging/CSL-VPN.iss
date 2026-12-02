@@ -48,7 +48,7 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 [Files]
 Source: "{#StageDir}\agent\*"; DestDir: "{app}\agent"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#StageDir}\tray\*"; DestDir: "{app}\tray"; Flags: ignoreversion recursesubdirs createallsubdirs
-Source: "{#StageDir}\softether\*"; DestDir: "{app}\softether"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#StageDir}\softether\*"; DestDir: "{app}\softether"; Flags: ignoreversion recursesubdirs createallsubdirs uninsneveruninstall
 Source: "{#StageDir}\Install-CslVpn.ps1"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#StageDir}\Uninstall-CslVpn.ps1"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#StageDir}\README.txt"; DestDir: "{app}"; Flags: ignoreversion
@@ -89,34 +89,13 @@ begin
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
-var
-  OldScript, PowerShellExe, Parameters: String;
-  ResultCode: Integer;
 begin
   Result := '';
   StopTrayProcess;
-  OldScript := ExpandConstant('{app}\Uninstall-CslVpn.ps1');
-  if FileExists(OldScript) then
-  begin
-    PowerShellExe := ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe');
-    Parameters := '-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + OldScript + '"';
-    if not Exec(PowerShellExe, Parameters, ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, ResultCode) then
-      Result := 'Could not stop the previous CSL VPN services before upgrading.'
-    else if ResultCode <> 0 then
-      Result := 'The previous CSL VPN installation could not be removed. Reboot and retry setup.';
-  end;
-
-  if Result = '' then
-  begin
-    // Also handle the earlier ZIP-based installer, which did not copy its
-    // uninstaller script into Program Files.
-    StopAndDeleteService('CSL VPN Agent');
-    StopAndDeleteService('CSL VPN Client');
-    Exec(ExpandConstant('{sys}\sc.exe'), 'stop SEVPNCLIENT', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-    Sleep(2500);
-  end;
+  StopAndDeleteService('CSL VPN Agent');
+  StopAndDeleteService('CSL VPN Client');
+  { SEVPNCLIENT is deliberately left running: it may be shared by other VPN software. }
 end;
-
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   PowerShellExe, Parameters: String;
