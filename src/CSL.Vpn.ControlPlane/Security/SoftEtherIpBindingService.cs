@@ -34,6 +34,14 @@ public sealed class SoftEtherIpBindingService(
             return;
         }
 
+        // Invalidate readiness before validating configuration. A broken endpoint or
+        // credential must never leave old policy markers usable by RADIUS.
+        await using (var reset = dataSource.CreateCommand(
+            "UPDATE devices SET vpn_policy_synced_at = NULL WHERE revoked_at IS NULL"))
+        {
+            await reset.ExecuteNonQueryAsync(stoppingToken);
+        }
+
         if (!Uri.TryCreate(_apiUrl, UriKind.Absolute, out var uri) ||
             uri.Scheme != Uri.UriSchemeHttps ||
             !uri.AbsolutePath.EndsWith("/api/", StringComparison.Ordinal) ||
@@ -42,14 +50,6 @@ public sealed class SoftEtherIpBindingService(
         {
             throw new InvalidOperationException(
                 "SoftEther IP binding requires an HTTPS /api/ URL, HubName and AdminPassword.");
-        }
-
-        // Fail closed after every API restart until the current hub policy has
-        // been read back and reconciled successfully.
-        await using (var reset = dataSource.CreateCommand(
-            "UPDATE devices SET vpn_policy_synced_at = NULL WHERE revoked_at IS NULL"))
-        {
-            await reset.ExecuteNonQueryAsync(stoppingToken);
         }
 
         while (!stoppingToken.IsCancellationRequested)
