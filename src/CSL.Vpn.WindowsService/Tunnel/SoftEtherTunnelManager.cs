@@ -118,6 +118,9 @@ public sealed class SoftEtherTunnelManager(
     public static string BuildPasswordArguments(string account) =>
         $"AccountPasswordSet {account} /TYPE:radius";
 
+    public static string BuildPasswordInput(string credential) =>
+        $"{credential}{Environment.NewLine}{credential}";
+
     public static string BuildNetshArguments(string adapterDisplayName, string address, string mask) =>
         $"interface ipv4 set address name=\"{adapterDisplayName}\" source=static address={address} mask={mask} gateway=none store=persistent";
 
@@ -188,10 +191,12 @@ public sealed class SoftEtherTunnelManager(
 
     private async Task SetPasswordAsync(string credential, CancellationToken cancellationToken)
     {
-        // Omitting /PASSWORD makes vpncmd prompt for the password. Feed it over
-        // redirected stdin so the credential never appears in the process command line.
+        // vpncmd prompts for the password and its confirmation. Feed both
+        // lines over stdin so the credential never appears in process arguments.
         var result = await RunVpnCmdWithInputAsync(
-            BuildPasswordArguments(AccountName), credential, cancellationToken);
+            BuildPasswordArguments(AccountName),
+            BuildPasswordInput(credential),
+            cancellationToken);
         if (result.ExitCode != 0)
         {
             throw new InvalidOperationException("AccountPasswordSet failed.");
