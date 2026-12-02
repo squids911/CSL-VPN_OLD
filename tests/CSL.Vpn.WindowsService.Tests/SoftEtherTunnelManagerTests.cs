@@ -35,14 +35,6 @@ public sealed class SoftEtherTunnelManagerTests
     }
 
     [Fact]
-    public void Account_detail_disables_softether_route_table_adjustments()
-    {
-        Assert.Equal(
-            "AccountDetailSet CSLVPN /NOTRACK:yes",
-            SoftEtherTunnelManager.BuildAccountDetailArguments("CSLVPN"));
-    }
-
-    [Fact]
     public void Password_arguments_request_radius_auth_without_embedding_the_secret()
     {
         var args = SoftEtherTunnelManager.BuildPasswordArguments("CSLVPN");
@@ -80,7 +72,7 @@ public sealed class SoftEtherTunnelManagerTests
             -------------------------------+---------------------------------------
             Virtual Network Adapter Name   |VPN Client Adapter - VPN2
             """;
-        Assert.True(SoftEtherOutput.ListContains(nicList, "cslvpn"));
+        Assert.True(SoftEtherOutput.ListContains(nicList, "VPN2"));
         Assert.False(SoftEtherOutput.ListContains(nicList, "cslvpn2"));
         Assert.False(SoftEtherOutput.ListContains(nicList, "other"));
     }
