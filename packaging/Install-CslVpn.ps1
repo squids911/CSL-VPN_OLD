@@ -71,41 +71,29 @@ foreach ($service in $legacy) { Remove-ServiceRegistration $service.Name }
 Remove-ServiceRegistration 'CSL VPN Client'
 Remove-ServiceRegistration $serviceName
 
-# Remove the previous standard SoftEther Client installation, if the
-# existing SEVPNCLIENT service points to it. Do not delete unrelated folders.
-$legacySoftEtherDir = Join-Path $env:ProgramFiles 'SoftEther VPN Client'
-$legacySoftEtherExe = Join-Path $legacySoftEtherDir 'vpnclient_x64.exe'
+# Reuse an existing SoftEther installation without modifying its service,
+# startup type, binaries, or configuration. Install the bundled copy only
+# when no SEVPNCLIENT service exists.
 $existingSoftEther = Get-CimInstance Win32_Service -Filter "Name='SEVPNCLIENT'" -ErrorAction SilentlyContinue
-if ($existingSoftEther -and $existingSoftEther.PathName -like "*$legacySoftEtherDir*") {
-    $legacyService = Get-Service -Name 'SEVPNCLIENT' -ErrorAction SilentlyContinue
-    if ($legacyService -and $legacyService.Status -ne 'Stopped') {
-        Stop-Service -Name 'SEVPNCLIENT' -Force -ErrorAction SilentlyContinue
-    }
-    if (Test-Path $legacySoftEtherExe) {
-        Start-Process -FilePath $legacySoftEtherExe -ArgumentList '/uninstall' -WorkingDirectory $legacySoftEtherDir -Wait -WindowStyle Hidden
-    }
-    Remove-ServiceRegistration 'SEVPNCLIENT'
-    Remove-Item -Recurse -Force $legacySoftEtherDir -ErrorAction SilentlyContinue
+if ($existingSoftEther) {
+    if (-not $existingSoftEther.PathName) { throw 'SEVPNCLIENT exists but its executable path cannot be read; refusing to replace it.' }
+    $match = [regex]::Match([string]$existingSoftEther.PathName, '^\s*"(?<exe>[^"]+\.exe)"|^\s*(?<exe>.+?\.exe)(?:\s|$)', 'IgnoreCase')
+    if (-not $match.Success) { throw 'Could not safely resolve the existing SEVPNCLIENT executable path.' }
+    $softEtherExe = [Environment]::ExpandEnvironmentVariables($match.Groups['exe'].Value)
+    if (-not (Test-Path -LiteralPath $softEtherExe)) { throw "Existing SEVPNCLIENT executable is missing: $softEtherExe" }
+    $softEtherDir = Split-Path -Parent $softEtherExe
+    if (-not (Test-Path -LiteralPath (Join-Path $softEtherDir 'hamcore.se2'))) { throw "Existing SoftEther installation is incomplete: $softEtherDir" }
 } else {
-    Remove-ServiceRegistration 'SEVPNCLIENT'
+    $softEtherDir = $vpnClientFile.Directory.FullName
+    $softEtherInstall = Start-Process -FilePath $vpnClientExe -ArgumentList '/install' -WorkingDirectory $softEtherDir -Wait -PassThru -WindowStyle Hidden
+    $existingSoftEther = Get-CimInstance Win32_Service -Filter "Name='SEVPNCLIENT'" -ErrorAction SilentlyContinue
+    if (-not $existingSoftEther) { throw "SoftEther installation failed (exit $($softEtherInstall.ExitCode)); SEVPNCLIENT was not registered." }
 }
-
-$softEtherInstall = Start-Process -FilePath $vpnClientExe -ArgumentList '/install' -WorkingDirectory $softEtherDir -Wait -PassThru -WindowStyle Hidden
-$softEtherService = Get-Service -Name 'SEVPNCLIENT' -ErrorAction SilentlyContinue
-if (-not $softEtherService) {
-    throw "SoftEther service installation failed (vpnclient_x64.exe exit $($softEtherInstall.ExitCode))."
-}
-Set-Service -Name 'SEVPNCLIENT' -StartupType Automatic
-Start-Service -Name 'SEVPNCLIENT'
+$softEtherService = Get-Service -Name 'SEVPNCLIENT' -ErrorAction Stop
+if ($softEtherService.Status -ne 'Running') { Start-Service -Name 'SEVPNCLIENT' }
 $deadline = (Get-Date).AddSeconds(30)
-do {
-    Start-Sleep -Seconds 1
-    $softEtherService = Get-Service -Name 'SEVPNCLIENT' -ErrorAction SilentlyContinue
-} while ($softEtherService.Status -ne 'Running' -and (Get-Date) -lt $deadline)
-if (-not $softEtherService -or $softEtherService.Status -ne 'Running') {
-    throw 'SoftEther VPN Client service did not reach Running state.'
-}
-
+do { Start-Sleep -Seconds 1; $softEtherService = Get-Service -Name 'SEVPNCLIENT' -ErrorAction Stop } while ($softEtherService.Status -ne 'Running' -and (Get-Date) -lt $deadline)
+if ($softEtherService.Status -ne 'Running') { throw 'SoftEther VPN Client service did not reach Running state.' }
 # Tray runs as the interactive user and reads state.json. The device credential
 # file is separately protected to SYSTEM and Administrators by the service.
 New-Item -ItemType Directory -Force $dataDir | Out-Null
@@ -130,9 +118,6 @@ $config.Tunnel.Enabled = $true
 $config.Tunnel.SoftEtherDir = $softEtherDir
 $config | ConvertTo-Json -Depth 10 | Set-Content -Path $configPath -Encoding UTF8
 
-$markerPath = Join-Path $dataDir 'softether-managed-by-cslvpn.txt'
-Set-Content -Path $markerPath -Value $installRoot -NoNewline -Encoding utf8
-
 New-Service -Name $serviceName -DisplayName 'CSL VPN Agent' -BinaryPathName ('"{0}"' -f $agentExe) -StartupType Automatic -DependsOn 'SEVPNCLIENT' | Out-Null
 & sc.exe failure $serviceName reset= 86400 actions= restart/10000/restart/30000/restart/60000 | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'Could not configure CSL VPN Agent recovery actions.' }
@@ -154,4 +139,4 @@ Write-Host 'CSL VPN installed successfully.'
 Write-Host "Service: $serviceName (LocalSystem, Automatic; depends on SEVPNCLIENT)"
 Write-Host "Tray: $trayExe"
 Write-Host "Data: $dataDir"
-Write-Host 'The tunnel is enabled by the installer. A successful heartbeat and server-side enrollment are still required for VPN connectivity.'
+Write-Host "Tunnel.Enabled preserved: $($config.Tunnel.Enabled)"
