@@ -109,6 +109,17 @@ public static class EnrollmentEndpoints
                 await rename.ExecuteNonQueryAsync(cancellationToken);
             }
 
+            // A re-enrolled device may have an old readiness timestamp from before
+            // its inactivity expiry. Invalidate it in the same transaction as
+            // address allocation and credential rotation so RADIUS stays closed
+            // until SoftEther ACLs for the current address are read back.
+            await using (var invalidatePolicy = new NpgsqlCommand(
+                "UPDATE devices SET vpn_policy_synced_at = NULL WHERE id = @id", connection, transaction))
+            {
+                invalidatePolicy.Parameters.AddWithValue("id", deviceId);
+                await invalidatePolicy.ExecuteNonQueryAsync(cancellationToken);
+            }
+
             var address = await GetReservedAddressAsync(connection, transaction, deviceId, cancellationToken)
                 ?? await AllocateAddressAsync(connection, transaction, deviceId, cancellationToken);
             if (address is null)
