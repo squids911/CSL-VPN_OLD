@@ -1,69 +1,47 @@
 # CSL VPN
 
-CSL VPN is a centrally managed Ethernet VPN project for Windows clients and remote sites.
+CSL VPN is a centrally managed Ethernet/L2 VPN for Windows clients, built around an Ubuntu control-plane server and SoftEther VPN Client.
 
-> Status: management-plane scaffold. The Control Plane API implements enrollment codes, device registration with transactional address allocation, bearer credentials (hash at rest), single-session heartbeats, revocation, and a 14-day cleanup sweep. The Windows service enrolls and heartbeats; the tray shows its status. The VPN data plane and the admin UI are not implemented yet. Do not deploy this as a production VPN.
+## Current release
 
-## Initial architecture
+**Version: 1.0.0**
 
-- Central server: Ubuntu Server 26.04.
-- Public management/API endpoint: `v.csl.by`.
-- Intended VPN transport: `28457/UDP` and `28457/TCP` (not implemented).
-- Intended client address pool: `10.255.0.0/22` (allocation policy not implemented).
-- Windows clients: Windows 10/11 and Windows Server x64.
-- Server API: ASP.NET Core on .NET 10; PostgreSQL.
-- Deployment: Docker Compose; Nginx Proxy Manager is the planned HTTPS edge.
-- Client components: Windows service, tray UI, and a future virtual Ethernet adapter integration.
+The repository contains the ASP.NET Core control plane, PostgreSQL migrations, Windows LocalSystem agent, tray application, SoftEther client payload builder, administration UI, and Windows x64 installer.
 
-## What exists now
+## Main behaviour
 
-- `src/CSL.Vpn.ControlPlane`: API — health checks, one-time enrollment codes, device registration with transactional IP allocation, session heartbeat/disconnect/status, admin device list and revocation (see `docs/api.md`).
-- `db/migrations`: first PostgreSQL schema draft for devices, credentials, enrollment codes, sessions, and the address pool.
-- `deploy`: Compose configuration and an environment template; PostgreSQL is not published on a host port.
-- `src/CSL.Vpn.WindowsService`: management-plane agent — enrolls with a one-time code, persists identity under ProgramData, heartbeats, mirrors status to a state file. No tunnel yet.
-- `src/CSL.Vpn.WindowsTray`: tray app displaying the agent's state file.
-- `src/CSL.Vpn.Shared`: persistent device-ID helper and shared API contracts.
-- `tests`: unit tests (shared, control plane, client) and API+PostgreSQL integration tests (see CI `integration` job).
-- `.github/workflows/ci.yml`: build/test workflow.
+- A new Windows client asks for the shared network password in the tray application.
+- The administrator configures or rotates that password in `/admin/ui`.
+- The client sends the password over HTTPS; the server verifies its PBKDF2-SHA256 verifier, automatically registers the device, allocates a unique static IPv4 address from `10.255.0.0/22`, and returns an individual VPN credential.
+- The device identity and credential are preserved under ProgramData across normal upgrades/reinstalls. Existing devices do not need the shared password again.
+- The Windows service runs as LocalSystem / Automatic, before user logon, and maintains a heartbeat.
+- The admin UI shows all registered computers, VPN IP, online/offline status, editable unique display name, RDP file, connection history, and device revocation.
 
-## Network design constraints
+## Architecture
 
-The intended client VPN is Ethernet/L2. UDP is the preferred transport and TCP is a fallback; clients should be able to select automatic, UDP-only, or TCP-only mode. The L2 transport and adapter choice still need a prototype and security review.
+- Server: Ubuntu Server 26.04, ASP.NET Core on .NET 10, PostgreSQL.
+- API: `https://v.csl.by`, normally behind Nginx Proxy Manager.
+- VPN data plane: SoftEther VPN, hub `CSL`; Windows clients use the bundled SoftEther 4.44 Build 9807 RTM.
+- Client subnet: `10.255.0.0/22`; `10.255.0.1` is excluded from client allocation.
+- No default gateway is configured on the VPN adapter.
 
-Physical site networks may use overlapping address ranges. They must remain isolated rather than being blindly merged into one shared Layer-2 broadcast domain. Site-aware routing/translation is a separate design task and is not implemented.
+## Build and test
 
-## Security requirements
+Requires .NET 10 SDK, 7-Zip, and Inno Setup 6 on Windows.
 
-- Per-device identity and credentials; never distribute the server's TLS private key to clients.
-- Persist a device identifier across reinstalls when the device identity is preserved.
-- Store only hashes of bearer/enrollment tokens in the database; reveal issued secrets once.
-- Prevent simultaneous active sessions for one device registration.
-- Heartbeat active registrations and expire devices after 14 days offline, returning released addresses to the pool.
-- Protect management and transport control channels with authenticated encryption.
-- Keep PostgreSQL and the API off the public Internet; expose the API only to the trusted proxy/LAN.
+```powershell
+./packaging/Build-Bundle.ps1 -Version 1.0.0
+```
 
-The API enforces the credential/session parts of this list (hashed tokens, single session, revocation, 14-day expiry). The data-plane and transport requirements remain unimplemented. See the implementation roadmap.
+Output: `packaging/out/CSL-VPN-Setup-1.0.0.exe` and `SHA256SUMS.txt`.
 
-## Deploying the current scaffold
+CI runs shared/control-plane/Windows service tests, API integration tests against PostgreSQL, and a complete Windows installer build. Tagging `v1.0.0` triggers the release workflow.
 
-See Ubuntu Server 26.04 deployment notes. The API is intended to listen on `10.254.100.252:8088` behind NPM at `10.254.100.251`.
+## Production validation boundary
 
-Port 443 warning: SoftEther currently uses `10.254.100.252:443`. Do not change the router's 443 forwarding or enable NPM Force SSL until the public HTTPS path and SoftEther access have been planned together. Let's Encrypt HTTP-01 validation uses inbound TCP 80; serving HTTPS from NPM also requires public TCP 443 to reach NPM.
+CI success verifies compilation, automated tests, and installer packaging. It does not prove a successful live VPN connection. A clean Windows VM install/upgrade/uninstall test, real SoftEther connection, no-default-gateway check, reconnect/reboot test, and two-client L2 traffic test are still required before production rollout. The installer is not yet signed with a CSL code-signing certificate.
 
-## Repository workflow
 
-- `main`: stable, reviewed milestones.
-- `develop`: active integration branch.
-- Use focused commits for independently reviewable components.
+## Updates
 
-## Planned implementation areas
-
-1. Architecture and protocol decisions.
-2. Management API and database schema.
-3. Device enrollment, authentication, and IP address management.
-4. Windows service and client UI.
-5. Ethernet transport/data plane.
-6. Site isolation and site-to-site access.
-7. Administration UI, packaging, updates, tests, and operations documentation.
-
-The exact L2 transport and overlapping-site access mechanism must be validated with prototypes and security reviews before they are treated as supported features.
+See [GitHub-based updates](docs/github-updates.md) for weekly automatic updates and manual update actions in the server admin UI and Windows tray.

@@ -6,10 +6,11 @@ This runbook deploys only the current management-plane scaffold. It does not cre
 
 - Ubuntu/API host: `10.254.100.252`.
 - Nginx Proxy Manager: `10.254.100.251`.
-- NPM upstream: HTTP `10.254.100.252:8088`.
+- NPM: `10.254.100.251`; API upstream is HTTP `10.254.100.252:8088`.
 - PostgreSQL is private to the Docker network and has no host-published port.
 - Do not forward TCP 8088 or 5432 from the router to the Internet.
-- SoftEther currently uses `10.254.100.252:443`. Leave the public 443 forwarding and SoftEther unchanged while requesting an HTTP-01 certificate. To serve HTTPS from NPM later, public TCP 443 must reach NPM; resolve that port conflict as a separate change.
+- The Windows client uses `https://v.csl.by` for enrollment and heartbeats. Public TCP 443 must therefore reach NPM (`10.254.100.251`), not the SoftEther host. SoftEther clients use TCP 5555 (`10.254.100.252:5555`); its local TCP 443 listener may remain enabled but will no longer be reachable through the public 443 NAT rule.
+- Keep the existing UDP forwarding only after verifying which UDP port SoftEther is actually listening on. Do not assume the planned port 28457 is active without checking `ss -lunp`.
 
 ## Prerequisites
 
@@ -32,7 +33,7 @@ cp deploy/.env.example deploy/.env
 openssl rand -hex 32
 ```
 
-Edit `deploy/.env`: replace `POSTGRES_PASSWORD` and `ADMIN_API_KEY` with generated random hex values. Do not commit or send this file. The hex format avoids connection-string delimiter characters. `ADMIN_API_KEY` guards the `/admin` surface (enrollment codes, device revocation).
+Edit `deploy/.env`: replace `POSTGRES_PASSWORD` and `ADMIN_API_KEY` with generated random hex values. Do not commit or send this file. The hex format avoids connection-string delimiter characters. `ADMIN_API_KEY` guards the `/admin` surface (device listing and revocation). The shared network password for automatic device enrollment is configured separately in `/admin/ui`.
 
 Validate the Compose configuration and start the services:
 
@@ -82,6 +83,30 @@ docker compose --env-file deploy/.env -f deploy/compose.yaml exec -T db \
 ```
 
 Store backups off-host and test restoration before relying on them.
+
+## Backups (applied 2026-11-18)
+
+`deploy/backup.sh` (host: `/opt/csl-vpn/deploy/`) writes a daily
+custom-format pg_dump to `/var/backups/csl-vpn/` (0700), keeps 14 days,
+maintains `latest.dump`, and refuses to rotate in a dump smaller than 1 KiB.
+systemd: `csl-vpn-backup.service` + `csl-vpn-backup.timer` (03:30 UTC daily).
+
+Restore drill (verified on first install):
+
+```sh
+docker exec deploy-db-1 psql -U cslvpn -d postgres -c "DROP DATABASE IF EXISTS cslvpn_restore_test"
+docker exec deploy-db-1 psql -U cslvpn -d postgres -c "CREATE DATABASE cslvpn_restore_test"
+docker exec -i deploy-db-1 pg_restore -U cslvpn -d cslvpn_restore_test < /var/backups/csl-vpn/latest.dump
+# sanity: row counts match the source
+docker exec deploy-db-1 psql -U cslvpn -d cslvpn_restore_test -tAc \
+  "SELECT (SELECT count(*) FROM devices), (SELECT count(*) FROM address_pool), (SELECT count(*) FROM schema_migrations)"
+docker exec deploy-db-1 psql -U cslvpn -d postgres -c "DROP DATABASE cslvpn_restore_test"
+```
+
+Copy `latest.dump` off-host (rsync/scp to a backup target) — the dump alone
+is sufficient: SoftEther state is static config (backed up as
+`/usr/vpnserver/vpn_server.config.bak-*`), everything else rebuilds from the
+repository.
 
 ## Anti-spoofing (applied 2026-11-18)
 
@@ -199,7 +224,6 @@ addresses; otherwise LAN-bound traffic can be masqueraded too.
       proxy_set_header X-Forwarded-Proto $scheme;
   }
   ```
-
 
 ## Per-device static IPv4 binding (SoftEther Access List)
 

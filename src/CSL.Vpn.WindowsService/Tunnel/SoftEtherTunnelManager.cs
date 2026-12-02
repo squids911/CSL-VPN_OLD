@@ -29,10 +29,18 @@ public sealed class SoftEtherTunnelManager(
     public string Hub => configuration["Tunnel:Hub"] ?? "CSL";
     public string NicName => configuration["Tunnel:NicName"] ?? "CSLVPN";
     public string AccountName => configuration["Tunnel:AccountName"] ?? "CSLVPN";
+
     public string SubnetMask => configuration["Tunnel:SubnetMask"] ?? "255.255.252.0";
     public string SoftEtherDir => configuration["Tunnel:SoftEtherDir"] ?? @"C:\Program Files\CSL VPN\softether";
 
-    private string VpnCmdPath => Path.Combine(SoftEtherDir, "vpncmd.exe");
+    private string VpnCmdPath
+    {
+        get
+        {
+            var x64Path = Path.Combine(SoftEtherDir, "vpncmd_x64.exe");
+            return File.Exists(x64Path) ? x64Path : Path.Combine(SoftEtherDir, "vpncmd.exe");
+        }
+    }
 
     /// <summary>The display name SoftEther gives the virtual NIC.</summary>
     public string AdapterDisplayName => $"VPN Client Adapter - {NicName}";
@@ -53,6 +61,11 @@ public sealed class SoftEtherTunnelManager(
             if (fingerprint == _appliedFingerprint && status == TunnelLinkStatus.Connected)
             {
                 return true;
+            }
+
+            if (status == TunnelLinkStatus.Connected)
+            {
+                await RunVpnCmdAsync($"AccountDisconnect {AccountName}", cancellationToken);
             }
 
             await EnsureClientServiceAsync(cancellationToken);
@@ -115,6 +128,9 @@ public sealed class SoftEtherTunnelManager(
     public static string BuildAccountNicSetArguments(string account, string nic) =>
         $"AccountNicSet {account} /NICNAME:{nic}";
 
+    public static string BuildAccountDetailArguments(string account) =>
+        $"AccountDetailSet {account} /NOTRACK:yes";
+
     public static string BuildPasswordArguments(string account) =>
         $"AccountPasswordSet {account} /TYPE:radius";
 
@@ -166,14 +182,14 @@ public sealed class SoftEtherTunnelManager(
             }
         }
 
-        // Reconcile existing accounts too: a previous agent version may have
-        // left the account with anonymous authentication or stale endpoint/NIC.
         await RunRequiredVpnCmdAsync(
             BuildAccountSetArguments(AccountName, Server, Hub), "AccountSet", cancellationToken);
         await RunRequiredVpnCmdAsync(
             BuildAccountUsernameSetArguments(AccountName, deviceId), "AccountUsernameSet", cancellationToken);
         await RunRequiredVpnCmdAsync(
             BuildAccountNicSetArguments(AccountName, NicName), "AccountNicSet", cancellationToken);
+        await RunRequiredVpnCmdAsync(
+            BuildAccountDetailArguments(AccountName), "AccountDetailSet", cancellationToken);
     }
 
     private async Task RunRequiredVpnCmdAsync(
@@ -259,6 +275,7 @@ public sealed class SoftEtherTunnelManager(
         {
             StartInfo = new ProcessStartInfo(fileName, arguments)
             {
+                WorkingDirectory = Path.GetDirectoryName(fileName) ?? Environment.CurrentDirectory,
                 RedirectStandardInput = true,
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,

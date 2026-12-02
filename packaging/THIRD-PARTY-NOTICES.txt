@@ -1,0 +1,7 @@
+SoftEther VPN Stable Edition
+Copyright (c) SoftEther VPN Project at University of Tsukuba, Japan.
+
+Distributed under the Apache License, Version 2.0.
+License text: https://www.apache.org/licenses/LICENSE-2.0
+Upstream: https://github.com/SoftEtherVPN/SoftEtherVPN_Stable
+Pinned release: v4.44-9807-rtm

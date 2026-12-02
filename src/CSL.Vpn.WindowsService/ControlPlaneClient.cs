@@ -20,10 +20,10 @@ public sealed class ControlPlaneClient(HttpClient httpClient)
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
     public async Task<ApiCallResult<EnrollResponse>> EnrollAsync(
-        string code, string displayName, Guid deviceId, CancellationToken cancellationToken)
+        string networkPassword, string displayName, Guid deviceId, CancellationToken cancellationToken)
     {
         using var response = await httpClient.PostAsJsonAsync(
-            "/enroll", new EnrollRequest(code, displayName, deviceId), JsonOptions, cancellationToken);
+            "/enroll", new EnrollRequest(networkPassword, displayName, deviceId), JsonOptions, cancellationToken);
         return await ReadAsync<EnrollResponse>(response, cancellationToken);
     }
 

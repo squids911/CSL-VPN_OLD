@@ -19,25 +19,27 @@ public sealed class SoftEtherTunnelManagerTests
     }
 
     [Fact]
-    public void Existing_account_is_reconciled_to_server_and_hub()
-    {
-        var args = SoftEtherTunnelManager.BuildAccountSetArguments("CSLVPN", "v.csl.by:5555", "CSL");
-        Assert.Equal("AccountSet CSLVPN /SERVER:v.csl.by:5555 /HUB:CSL", args);
-    }
-
-    [Fact]
-    public void Existing_account_username_is_reconciled_to_device_id()
+    public void Existing_account_settings_are_reapplied_to_the_current_device_and_server()
     {
         var deviceId = Guid.Parse("83e1d3c4-76b8-4de8-a3e8-3912b10e4845");
-        var args = SoftEtherTunnelManager.BuildAccountUsernameSetArguments("CSLVPN", deviceId);
-        Assert.Equal("AccountUsernameSet CSLVPN /USERNAME:83e1d3c4-76b8-4de8-a3e8-3912b10e4845", args);
+
+        Assert.Equal(
+            "AccountSet CSLVPN /SERVER:v.csl.by:5555 /HUB:CSL",
+            SoftEtherTunnelManager.BuildAccountSetArguments("CSLVPN", "v.csl.by:5555", "CSL"));
+        Assert.Equal(
+            "AccountUsernameSet CSLVPN /USERNAME:83e1d3c4-76b8-4de8-a3e8-3912b10e4845",
+            SoftEtherTunnelManager.BuildAccountUsernameSetArguments("CSLVPN", deviceId));
+        Assert.Equal(
+            "AccountNicSet CSLVPN /NICNAME:CSLVPN",
+            SoftEtherTunnelManager.BuildAccountNicSetArguments("CSLVPN", "CSLVPN"));
     }
 
     [Fact]
-    public void Existing_account_adapter_is_reconciled()
+    public void Account_detail_disables_softether_route_table_adjustments()
     {
-        var args = SoftEtherTunnelManager.BuildAccountNicSetArguments("CSLVPN", "VPN2");
-        Assert.Equal("AccountNicSet CSLVPN /NICNAME:VPN2", args);
+        Assert.Equal(
+            "AccountDetailSet CSLVPN /NOTRACK:yes",
+            SoftEtherTunnelManager.BuildAccountDetailArguments("CSLVPN"));
     }
 
     [Fact]
@@ -70,8 +72,8 @@ public sealed class SoftEtherTunnelManagerTests
             -------------------------------+---------------------------------------
             Virtual Network Adapter Name   |VPN Client Adapter - VPN2
             """;
-        Assert.True(SoftEtherOutput.ListContains(nicList, "vpn2"));
-        Assert.False(SoftEtherOutput.ListContains(nicList, "vpn"));
+        Assert.True(SoftEtherOutput.ListContains(nicList, "cslvpn"));
+        Assert.False(SoftEtherOutput.ListContains(nicList, "cslvpn2"));
         Assert.False(SoftEtherOutput.ListContains(nicList, "other"));
     }
 

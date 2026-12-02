@@ -4,9 +4,8 @@ using CSL.Vpn.WindowsService.Tunnel;
 namespace CSL.Vpn.WindowsService;
 
 /// <summary>
-/// Management-plane agent loop: enroll with a one-time code when one is
-/// available, otherwise heartbeat the control plane. No tunnel is
-/// established yet — this is device lifecycle only.
+/// Agent loop: enroll using a password supplied through the interactive tray, then
+/// heartbeat the control plane and keep the optional SoftEther tunnel alive.
 /// </summary>
 public sealed class Worker(
     ILogger<Worker> logger,
@@ -17,19 +16,17 @@ public sealed class Worker(
     SoftEtherTunnelManager tunnel) : BackgroundService
 {
     private static readonly TimeSpan RetryDelay = TimeSpan.FromSeconds(15);
+    private bool _revocationCleanupDone;
 
     private string StateFile =>
         configuration["ControlPlane:StateFile"] ?? @"C:\ProgramData\CSL VPN\state.json";
-
-    private string EnrollmentCodeFile =>
-        configuration["ControlPlane:EnrollmentCodeFile"] ?? @"C:\ProgramData\CSL VPN\enrollment-code.txt";
 
     private TimeSpan HeartbeatInterval =>
         TimeSpan.FromSeconds(Math.Max(10, configuration.GetValue("ControlPlane:HeartbeatIntervalSeconds", 60)));
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        logger.LogInformation("CSL VPN agent started (management plane only; no tunnel is established).");
+        logger.LogInformation("CSL VPN agent started. SoftEther tunnel enabled: {TunnelEnabled}.", tunnel.Enabled);
 
         while (!stoppingToken.IsCancellationRequested)
         {
@@ -58,6 +55,21 @@ public sealed class Worker(
     private async Task<bool> TickAsync(CancellationToken cancellationToken)
     {
         var identity = identityStore.TryLoad();
+        var deviceId = identity?.DeviceId ?? identityStore.LoadOrCreateDeviceId();
+        if (identityStore.IsRevoked(deviceId))
+        {
+            await DisconnectTunnelBestEffortAsync(cancellationToken);
+            state.SetTunnel(tunnel.Enabled ? "down" : null);
+            state.Update(
+                "device_revoked",
+                message: "This device has been revoked. Contact the administrator.",
+                clearAddress: true);
+            PersistState();
+            return false;
+        }
+
+        _revocationCleanupDone = false;
+
         if (identity is null)
         {
             return await TryEnrollAsync(cancellationToken);
@@ -87,12 +99,31 @@ public sealed class Worker(
 
         if (heartbeat.Unauthorized)
         {
-            logger.LogWarning(
-                "The control plane rejected the device credential; forgetting it and waiting for a new enrollment code.");
-            await tunnel.DisconnectAsync(cancellationToken);
+            await DisconnectTunnelBestEffortAsync(cancellationToken);
             state.SetTunnel(tunnel.Enabled ? "down" : null);
-            identityStore.Delete();
-            state.Update("credential_rejected", message: heartbeat.Error);
+
+            if (heartbeat.Error == "device_revoked")
+            {
+                logger.LogWarning("The administrator revoked device {DeviceId}.", identity.DeviceId);
+                identityStore.MarkRevoked(identity.DeviceId);
+                state.Update(
+                    "device_revoked",
+                    message: "This device has been revoked. Contact the administrator.",
+                    clearAddress: true);
+            }
+            else
+            {
+                logger.LogWarning(
+                    "Device {DeviceId} credential was rejected ({Reason}); requesting network password for re-enrollment.",
+                    identity.DeviceId,
+                    heartbeat.Error);
+                identityStore.Delete();
+                var message = heartbeat.Error == "device_expired"
+                    ? "This device was inactive for more than 14 days. Enter the network password to obtain a new IP address."
+                    : "The device credential is no longer valid. Enter the network password to re-enroll.";
+                state.Update("credential_rejected", message: message, clearAddress: true);
+            }
+
             PersistState();
             return false;
         }
@@ -104,21 +135,34 @@ public sealed class Worker(
 
     private async Task<bool> TryEnrollAsync(CancellationToken cancellationToken)
     {
-        if (!TryReadEnrollmentCode(out var code))
-        {
-            state.Update(
-                "waiting_for_enrollment_code",
-                message: $"Place a one-time enrollment code into {EnrollmentCodeFile}.");
-            PersistState();
+        state.Update(
+            "waiting_for_network_password",
+            message: "Enter the CSL VPN network password in the tray menu.");
+        PersistState();
+
+        var networkPassword = await NetworkPasswordPipe.ReceiveAsync(
+            TimeSpan.FromSeconds(15), cancellationToken);
+        if (networkPassword is null)
             return false;
-        }
 
         var deviceId = identityStore.LoadOrCreateDeviceId();
-        var result = await client.EnrollAsync(code, Environment.MachineName, deviceId, cancellationToken);
+        var displayName = Environment.MachineName;
+        var result = await client.EnrollAsync(
+            networkPassword, displayName, deviceId, cancellationToken);
+        if (result.Error == "display_name_in_use")
+        {
+            displayName = $"{Environment.MachineName}-{deviceId.ToString("N")[..8]}";
+            logger.LogWarning(
+                "Device name {DisplayName} is already in use; retrying enrollment with unique name {FallbackName}.",
+                Environment.MachineName,
+                displayName);
+            result = await client.EnrollAsync(
+                networkPassword, displayName, deviceId, cancellationToken);
+        }
+
         if (result.Success && result.Value is not null)
         {
             identityStore.Save(new ClientIdentity(result.Value.DeviceId, result.Value.Credential));
-            DeleteEnrollmentCode();
             state.Update("enrolled", result.Value.Address, message: "Enrollment successful.");
             PersistState();
             logger.LogInformation(
@@ -128,50 +172,49 @@ public sealed class Worker(
             return false; // next tick starts heartbeats immediately
         }
 
-        state.Update("enrollment_failed", message: result.Error);
+        if (result.Error == "device_revoked")
+        {
+            identityStore.MarkRevoked(deviceId);
+            state.Update(
+                "device_revoked",
+                message: "This device has been revoked. Contact the administrator.",
+                clearAddress: true);
+            PersistState();
+            logger.LogWarning("Enrollment was rejected because device {DeviceId} is revoked.", deviceId);
+            return false;
+        }
+
+        var message = result.Error switch
+        {
+            "network_not_configured" => "The network password has not been configured by the administrator yet.",
+            "invalid_network_password" => "The network password was rejected. Check it and try again.",
+            "display_name_in_use" => "The device name is already in use. Contact the administrator.",
+            _ => "Enrollment failed. Check the network connection and try again.",
+        };
+        state.Update("enrollment_failed", message: message);
         PersistState();
-        logger.LogWarning("Enrollment failed: {Error}", result.Error);
+        logger.LogWarning("Enrollment failed with result {Error}.", result.Error);
         return false;
     }
 
-    private bool TryReadEnrollmentCode(out string code)
+    private async Task DisconnectTunnelBestEffortAsync(CancellationToken cancellationToken)
     {
-        code = string.Empty;
+        if (!tunnel.Enabled || _revocationCleanupDone)
+        {
+            return;
+        }
+
         try
         {
-            if (!File.Exists(EnrollmentCodeFile))
-            {
-                return false;
-            }
-
-            var content = File.ReadAllText(EnrollmentCodeFile).Trim();
-            if (content.Length is 0 or > 128)
-            {
-                return false;
-            }
-
-            code = content;
-            return true;
+            await tunnel.DisconnectAsync(cancellationToken);
         }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        catch (Exception exception) when (exception is not OperationCanceledException)
         {
-            logger.LogWarning(exception, "Could not read the enrollment code file.");
-            return false;
+            logger.LogWarning(exception, "Could not disconnect the tunnel after device revocation.");
         }
-    }
-
-    private void DeleteEnrollmentCode()
-    {
-        try
+        finally
         {
-            if (File.Exists(EnrollmentCodeFile))
-            {
-                File.Delete(EnrollmentCodeFile);
-            }
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-        {
-            logger.LogWarning(exception, "Could not delete the used enrollment code file.");
+            _revocationCleanupDone = true;
         }
     }
 

@@ -17,7 +17,7 @@ public sealed class ControlPlaneClientTests
             {"deviceId":"GUID","displayName":"host","address":"10.255.0.5","credential":"tok"}
             """.Replace("GUID", deviceId.ToString())));
 
-        var result = await client.EnrollAsync("code", "host", deviceId, CancellationToken.None);
+        var result = await client.EnrollAsync("network-password", "host", deviceId, CancellationToken.None);
 
         Assert.True(result.Success);
         Assert.NotNull(result.Value);
@@ -29,12 +29,12 @@ public sealed class ControlPlaneClientTests
     [Fact]
     public async Task Enroll_SurfacesServerErrorCode()
     {
-        var client = CreateClient(_ => Json("""{"error":"code_consumed"}""", HttpStatusCode.BadRequest));
+        var client = CreateClient(_ => Json("""{"error":"invalid_network_password"}""", HttpStatusCode.Forbidden));
 
         var result = await client.EnrollAsync("code", "host", Guid.NewGuid(), CancellationToken.None);
 
         Assert.False(result.Success);
-        Assert.Equal("code_consumed", result.Error);
+        Assert.Equal("invalid_network_password", result.Error);
         Assert.False(result.Unauthorized);
     }
 
