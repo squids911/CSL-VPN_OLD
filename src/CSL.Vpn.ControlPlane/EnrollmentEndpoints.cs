@@ -109,6 +109,12 @@ public static class EnrollmentEndpoints
                 await rename.ExecuteNonQueryAsync(cancellationToken);
             }
 
+            // Any enrollment lifecycle transition invalidates prior policy readiness.
+            // RADIUS stays closed until SoftEther ACLs for this identity/address are reconciled.
+            await ExecuteForDeviceAsync(connection, transaction,
+                "UPDATE devices SET vpn_policy_synced_at = NULL WHERE id = @id",
+                deviceId, cancellationToken);
+
             var address = await GetReservedAddressAsync(connection, transaction, deviceId, cancellationToken)
                 ?? await AllocateAddressAsync(connection, transaction, deviceId, cancellationToken);
             if (address is null)
