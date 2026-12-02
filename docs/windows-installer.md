@@ -18,6 +18,7 @@ The build verifies the downloaded SoftEther package, extracts its client payload
 - Sets the service's SoftEther directory to the actual reused or newly installed client location.
 - Removes only obsolete CSL VPN service registrations. It does not uninstall or delete SoftEther, including installations shared with other VPN clients.
 - Does not ask for credentials during setup. The tray prompts for the shared network password configured by the administrator in `/admin/ui`; the service sends it to the API over HTTPS and registers the device.
+- Shows a checked “Launch CSL VPN” checkbox on the final installer page. If selected (the default), setup starts the Tray application for the current user without waiting for it to exit. If cleared, the Tray still starts automatically at the user's next logon. Silent installations skip the interactive launch.
 - Starts the Tray at user logon. The Tray reads the non-secret status file; device credentials remain protected to SYSTEM and Administrators.
 
 ## Uninstall behavior
