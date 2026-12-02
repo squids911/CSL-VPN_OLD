@@ -76,6 +76,7 @@ Remove-ServiceRegistration $serviceName
 # when no SEVPNCLIENT service exists.
 $existingSoftEther = Get-CimInstance Win32_Service -Filter "Name='SEVPNCLIENT'" -ErrorAction SilentlyContinue
 if ($existingSoftEther) {
+    if ($existingSoftEther.StartMode -eq 'Disabled') { throw 'SEVPNCLIENT is disabled. Enable it in Windows Services after confirming it is safe to use, then rerun setup.' }
     if (-not $existingSoftEther.PathName) { throw 'SEVPNCLIENT exists but its executable path cannot be read; refusing to replace it.' }
     $match = [regex]::Match([string]$existingSoftEther.PathName, '^\s*"(?<exe>[^"]+\.exe)"|^\s*(?<exe>.+?\.exe)(?:\s|$)', 'IgnoreCase')
     if (-not $match.Success) { throw 'Could not safely resolve the existing SEVPNCLIENT executable path.' }
