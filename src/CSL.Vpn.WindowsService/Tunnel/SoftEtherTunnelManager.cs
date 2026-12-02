@@ -294,8 +294,27 @@ public sealed class SoftEtherTunnelManager(
 
 public static class SoftEtherOutput
 {
-    public static bool ListContains(string output, string name) =>
-        output.Contains(name, StringComparison.OrdinalIgnoreCase);
+    public static bool ListContains(string output, string name)
+    {
+        if (string.IsNullOrWhiteSpace(output) || string.IsNullOrWhiteSpace(name))
+        {
+            return false;
+        }
+
+        foreach (var line in output.Split(new[] { '\\r', '\\n' }, StringSplitOptions.RemoveEmptyEntries))
+        {
+            foreach (var cell in line.Split('|', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+            {
+                if (string.Equals(cell, name, StringComparison.OrdinalIgnoreCase)
+                    || cell.EndsWith($" - {name}", StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
 
     public static bool IsConnected(string output) =>
         output.Contains("Connection Completed", StringComparison.OrdinalIgnoreCase)
