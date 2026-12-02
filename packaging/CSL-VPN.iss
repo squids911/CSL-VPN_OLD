@@ -48,7 +48,7 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 [Files]
 Source: "{#StageDir}\agent\*"; DestDir: "{app}\agent"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#StageDir}\tray\*"; DestDir: "{app}\tray"; Flags: ignoreversion recursesubdirs createallsubdirs
-Source: "{#StageDir}\softether\*"; DestDir: "{app}\softether"; Flags: ignoreversion recursesubdirs createallsubdirs uninsneveruninstall
+Source: "{#StageDir}\softether\*"; DestDir: "{app}\softether"; Flags: ignoreversion recursesubdirs createallsubdirs uninsneveruninstall onlyifdoesntexist
 Source: "{#StageDir}\Install-CslVpn.ps1"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#StageDir}\Uninstall-CslVpn.ps1"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#StageDir}\README.txt"; DestDir: "{app}"; Flags: ignoreversion
