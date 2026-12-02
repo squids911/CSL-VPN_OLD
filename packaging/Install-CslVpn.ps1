@@ -114,7 +114,6 @@ Set-Acl -Path $dataDir -AclObject $directoryAcl
 $configPath = Join-Path $installRoot 'agent\appsettings.json'
 if (-not (Test-Path $configPath)) { throw 'Published appsettings.json is missing from the Service payload.' }
 $config = Get-Content -Raw $configPath | ConvertFrom-Json
-$config.Tunnel.Enabled = $true
 $config.Tunnel.SoftEtherDir = $softEtherDir
 $config | ConvertTo-Json -Depth 10 | Set-Content -Path $configPath -Encoding UTF8
 
