@@ -58,7 +58,9 @@ public static class DeviceMaintenance
         }
 
         await using (var command = new NpgsqlCommand("""
-            UPDATE devices SET revoked_at = now(), revocation_reason = 'admin' WHERE id = @id;
+            UPDATE devices
+            SET revoked_at = now(), revocation_reason = 'admin', vpn_policy_synced_at = NULL
+            WHERE id = @id;
             UPDATE device_credentials SET revoked_at = now() WHERE device_id = @id AND revoked_at IS NULL;
             UPDATE sessions SET ended_at = now() WHERE device_id = @id AND ended_at IS NULL;
             UPDATE address_pool SET reserved_by = NULL, reserved_at = NULL WHERE reserved_by = @id;
@@ -82,7 +84,7 @@ public static class DeviceMaintenance
         await using var command = dataSource.CreateCommand("""
             WITH expired AS (
                 UPDATE devices
-                SET revoked_at = now(), revocation_reason = 'inactive'
+                SET revoked_at = now(), revocation_reason = 'inactive', vpn_policy_synced_at = NULL
                 WHERE revoked_at IS NULL
                   AND COALESCE(last_seen_at, enrolled_at) < now() - @maxOffline::interval
                 RETURNING id
