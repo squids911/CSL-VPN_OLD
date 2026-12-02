@@ -14,6 +14,7 @@ The build verifies the downloaded SoftEther package, extracts its client payload
 - If SoftEther is not installed, the bundled client is installed and registered as `SEVPNCLIENT`.
 - Registers CSL VPN Agent as LocalSystem / Automatic, dependent on `SEVPNCLIENT`, with service recovery actions.
 - Preserves the configured `Tunnel.Enabled` value; setup does not force the tunnel on.
+- When enabled by the administrator, the tunnel connects to `v.csl.by:5555`, hub `CSL`, and uses the control-plane-assigned static IPv4 address without adding a default gateway.
 - Sets the service's SoftEther directory to the actual reused or newly installed client location.
 - Removes only obsolete CSL VPN service registrations. It does not uninstall or delete SoftEther, including installations shared with other VPN clients.
 - Does not ask for credentials during setup. The tray prompts for the shared network password configured by the administrator in `/admin/ui`; the service sends it to the API over HTTPS and registers the device.
