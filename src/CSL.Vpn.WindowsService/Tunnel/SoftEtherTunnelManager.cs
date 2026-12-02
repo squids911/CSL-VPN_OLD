@@ -191,7 +191,9 @@ public sealed class SoftEtherTunnelManager(
         // Omitting /PASSWORD makes vpncmd prompt for the password. Feed it over
         // redirected stdin so the credential never appears in the process command line.
         var result = await RunVpnCmdWithInputAsync(
-            BuildPasswordArguments(AccountName), credential, cancellationToken);
+            BuildPasswordArguments(AccountName),
+            $"{credential}{Environment.NewLine}{credential}",
+            cancellationToken);
         if (result.ExitCode != 0)
         {
             throw new InvalidOperationException("AccountPasswordSet failed.");
