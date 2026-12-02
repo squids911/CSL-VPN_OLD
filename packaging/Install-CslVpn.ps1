@@ -81,8 +81,13 @@ if ($existingSoftEther) {
     if (-not $match.Success) { throw 'Could not safely resolve the existing SEVPNCLIENT executable path.' }
     $softEtherExe = [Environment]::ExpandEnvironmentVariables($match.Groups['exe'].Value)
     if (-not (Test-Path -LiteralPath $softEtherExe)) { throw "Existing SEVPNCLIENT executable is missing: $softEtherExe" }
+    Assert-X64PeExecutable $softEtherExe
     $softEtherDir = Split-Path -Parent $softEtherExe
     if (-not (Test-Path -LiteralPath (Join-Path $softEtherDir 'hamcore.se2'))) { throw "Existing SoftEther installation is incomplete: $softEtherDir" }
+    $existingVpnCmd = Join-Path $softEtherDir 'vpncmd_x64.exe'
+    if (-not (Test-Path -LiteralPath $existingVpnCmd)) { $existingVpnCmd = Join-Path $softEtherDir 'vpncmd.exe' }
+    if (-not (Test-Path -LiteralPath $existingVpnCmd)) { throw "Existing SoftEther vpncmd is missing: $softEtherDir" }
+    Assert-X64PeExecutable $existingVpnCmd
 } else {
     $softEtherDir = $vpnClientFile.Directory.FullName
     $softEtherInstall = Start-Process -FilePath $vpnClientExe -ArgumentList '/install' -WorkingDirectory $softEtherDir -Wait -PassThru -WindowStyle Hidden
