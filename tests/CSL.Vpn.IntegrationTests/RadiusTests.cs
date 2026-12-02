@@ -87,7 +87,7 @@ public sealed class RadiusTests(ApiFixture fixture)
         var request = RadiusPacket.CreateAccessRequest(identifier, username, password, ApiFixture.RadiusSecret);
 
         using var udp = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
-        await udp.SendAsync(request, endpoint);
+        await udp.SendAsync(request, new IPEndPoint(IPAddress.Loopback, endpoint.Port));
 
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         var result = await udp.ReceiveAsync(timeout.Token);

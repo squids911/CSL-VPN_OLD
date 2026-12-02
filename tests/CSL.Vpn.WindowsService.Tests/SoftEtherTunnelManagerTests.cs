@@ -5,6 +5,14 @@ namespace CSL.Vpn.WindowsService.Tests;
 
 public sealed class SoftEtherTunnelManagerTests
 {
+    [Theory]
+    [InlineData(true, "vpncmd_x64.exe")]
+    [InlineData(false, "vpncmd.exe")]
+    public void Vpncmd_executable_matches_operating_system_architecture(bool is64BitOperatingSystem, string expected)
+    {
+        Assert.Equal(expected, SoftEtherTunnelManager.GetVpnCmdExecutableName(is64BitOperatingSystem));
+    }
+
     [Fact]
     public void Account_create_arguments_carry_server_hub_username_and_nic()
     {
@@ -35,14 +43,6 @@ public sealed class SoftEtherTunnelManagerTests
     }
 
     [Fact]
-    public void Account_detail_disables_softether_route_table_adjustments()
-    {
-        Assert.Equal(
-            "AccountDetailSet CSLVPN /NOTRACK:yes",
-            SoftEtherTunnelManager.BuildAccountDetailArguments("CSLVPN"));
-    }
-
-    [Fact]
     public void Password_arguments_request_radius_auth_without_embedding_the_secret()
     {
         var args = SoftEtherTunnelManager.BuildPasswordArguments("CSLVPN");
@@ -63,13 +63,22 @@ public sealed class SoftEtherTunnelManagerTests
     public void Netsh_arguments_set_static_address_without_default_gateway()
     {
         var args = SoftEtherTunnelManager.BuildNetshArguments(
-            "VPN Client Adapter - CSLVPN", "10.255.0.42", "255.255.252.0");
+            "VPN2 - VPN Client", "10.255.0.42", "255.255.252.0", "none");
 
         Assert.Equal(
-            "interface ipv4 set address name=\"VPN Client Adapter - CSLVPN\" source=static address=10.255.0.42 mask=255.255.252.0 gateway=none store=persistent",
+            "interface ipv4 set address name=\"VPN2 - VPN Client\" source=static address=10.255.0.42 mask=255.255.252.0 gateway=none store=persistent",
             args);
-        Assert.Contains("gateway=none", args);
         Assert.DoesNotContain("10.255.0.1", args);
+    }
+
+    [Fact]
+    public void Netsh_arguments_support_explicit_gateway()
+    {
+        var args = SoftEtherTunnelManager.BuildNetshArguments(
+            "VPN2 - VPN Client", "10.255.0.42", "255.255.252.0", "10.255.0.1");
+
+        Assert.Contains("gateway=10.255.0.1", args);
+        Assert.Contains("gwmetric=1", args);
     }
 
     [Fact]
@@ -80,7 +89,7 @@ public sealed class SoftEtherTunnelManagerTests
             -------------------------------+---------------------------------------
             Virtual Network Adapter Name   |VPN Client Adapter - VPN2
             """;
-        Assert.True(SoftEtherOutput.ListContains(nicList, "cslvpn"));
+        Assert.True(SoftEtherOutput.ListContains(nicList, "VPN2"));
         Assert.False(SoftEtherOutput.ListContains(nicList, "cslvpn2"));
         Assert.False(SoftEtherOutput.ListContains(nicList, "other"));
     }
