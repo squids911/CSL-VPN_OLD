@@ -69,6 +69,17 @@ begin
     MsgBox('CSL VPN requires 64-bit Windows 10, Windows 11, or Windows Server.', mbCriticalError, MB_OK);
 end;
 
+procedure StopTrayProcess;
+var
+  ResultCode: Integer;
+begin
+  // The tray uses ApplicationContext/NotifyIcon and has no main window for
+  // Restart Manager to close reliably. Force-stop this uniquely named app.
+  Exec(ExpandConstant('{sys}\taskkill.exe'),
+    '/F /T /IM "CSL.Vpn.WindowsTray.exe"', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Sleep(500);
+end;
+
 procedure StopAndDeleteService(const ServiceName: String);
 var
   ResultCode: Integer;
@@ -83,6 +94,7 @@ var
   ResultCode: Integer;
 begin
   Result := '';
+  StopTrayProcess;
   OldScript := ExpandConstant('{app}\Uninstall-CslVpn.ps1');
   if FileExists(OldScript) then
   begin
@@ -91,7 +103,7 @@ begin
     if not Exec(PowerShellExe, Parameters, ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, ResultCode) then
       Result := 'Could not stop the previous CSL VPN services before upgrading.'
     else if ResultCode <> 0 then
-      Result := 'The previous CSL VPN services could not be removed. Reboot and retry setup.';
+      Result := 'The previous CSL VPN installation could not be removed. Reboot and retry setup.';
   end;
 
   if Result = '' then
