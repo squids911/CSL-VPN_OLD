@@ -50,6 +50,14 @@ public sealed class SoftEtherTunnelManagerTests
     }
 
     [Fact]
+    public void Password_is_supplied_twice_for_softether_confirmation()
+    {
+        const string credential = "private-test-value";
+        Assert.Equal($"private-test-value{Environment.NewLine}private-test-value",
+            SoftEtherTunnelManager.BuildPasswordInput(credential));
+    }
+
+    [Fact]
     public void Netsh_arguments_set_static_address_without_default_gateway()
     {
         var args = SoftEtherTunnelManager.BuildNetshArguments(
