@@ -111,6 +111,37 @@ YAML
 dc() {
   docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" -f "$OVERRIDE_FILE" "$@"
 }
+
+rollback_api_only() {
+  local reason="$1"
+  write_status "rollback" "$reason; restoring the previous API image. PostgreSQL is left untouched."
+  if [[ -z "$old_image" ]]; then
+    write_status "error" "Cannot roll back API: previous image reference is empty. Database was not modified."
+    exit 1
+  fi
+
+  dc stop api || true
+  cat >"$OVERRIDE_FILE" <<YAML
+services:
+  api:
+    image: "$old_image"
+YAML
+
+  if ! dc up -d --no-deps --no-build api; then
+    write_status "error" "Previous API image could not be restarted. PostgreSQL backup remains at $backup; database was not modified."
+    exit 1
+  fi
+
+  local ready=0
+  for _ in $(seq 1 45); do
+    if curl -fsS "$API_URL" >/dev/null; then ready=1; break; fi
+    sleep 2
+  done
+  if [[ "$ready" -ne 1 ]]; then
+    write_status "error" "Previous API image was restarted but did not pass readiness. PostgreSQL backup remains at $backup; database was not modified."
+    exit 1
+  fi
+}
 dc config -q
 
 write_status "backing_up" "Creating a PostgreSQL backup before deploying $tag..."
@@ -126,24 +157,8 @@ fi
 old_image="$(docker inspect "$API_CONTAINER" --format '{{.Config.Image}}')"
 write_status "updating" "Building $tag and restarting only the API container..."
 if ! dc build api || ! dc up -d --no-deps --force-recreate --no-build api; then
-  write_status "rollback" "Deployment command failed; restoring the previous API image and database."
-  dc stop api || true
-  docker exec "$DB_CONTAINER" psql -U cslvpn -d postgres -v ON_ERROR_STOP=1 -c 'DROP DATABASE IF EXISTS cslvpn WITH (FORCE)' || true
-  docker exec "$DB_CONTAINER" psql -U cslvpn -d postgres -v ON_ERROR_STOP=1 -c 'CREATE DATABASE cslvpn OWNER cslvpn'
-  docker exec -i "$DB_CONTAINER" pg_restore -U cslvpn -d cslvpn --no-owner <"$backup"
-  if [[ -n "$old_image" ]]; then
-    old_source="${current_source:-/opt/csl-vpn-integration-c2979c5}"
-    if [[ -f "$old_source/deploy/compose.yaml" ]]; then
-      COMPOSE_FILE="$old_source/deploy/compose.yaml"
-    fi
-    cat >"$OVERRIDE_FILE" <<YAML
-services:
-  api:
-    image: "$old_image"
-YAML
-    dc up -d --no-deps --no-build api || true
-  fi
-  write_status "error" "Update failed. Database backup restored; previous API image was restarted."
+  rollback_api_only "Deployment command failed"
+  write_status "error" "Update failed. Previous API image is healthy; PostgreSQL was not modified. Backup: $backup"
   exit 1
 fi
 
@@ -153,24 +168,8 @@ for _ in $(seq 1 45); do
   sleep 2
 done
 if [[ "$ready" -ne 1 ]]; then
-  write_status "rollback" "The new API did not become ready; restoring the previous version."
-  dc stop api || true
-  docker exec "$DB_CONTAINER" psql -U cslvpn -d postgres -v ON_ERROR_STOP=1 -c 'DROP DATABASE IF EXISTS cslvpn WITH (FORCE)'
-  docker exec "$DB_CONTAINER" psql -U cslvpn -d postgres -v ON_ERROR_STOP=1 -c 'CREATE DATABASE cslvpn OWNER cslvpn'
-  docker exec -i "$DB_CONTAINER" pg_restore -U cslvpn -d cslvpn --no-owner <"$backup"
-  if [[ -n "$old_image" ]]; then
-    old_source="${current_source:-/opt/csl-vpn-integration-c2979c5}"
-    if [[ -f "$old_source/deploy/compose.yaml" ]]; then
-      COMPOSE_FILE="$old_source/deploy/compose.yaml"
-    fi
-    cat >"$OVERRIDE_FILE" <<YAML
-services:
-  api:
-    image: "$old_image"
-YAML
-    dc up -d --no-deps --no-build api || true
-  fi
-  write_status "error" "Health check failed. Database backup restored and previous API image restarted."
+  rollback_api_only "The new API did not become ready"
+  write_status "error" "Health check failed. Previous API image is healthy; PostgreSQL was not modified. Backup: $backup"
   exit 1
 fi
 
