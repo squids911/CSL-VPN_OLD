@@ -71,6 +71,7 @@ public sealed class SoftEtherTunnelManagerTests
             Virtual Network Adapter Name   |VPN Client Adapter - VPN2
             """;
         Assert.True(SoftEtherOutput.ListContains(nicList, "vpn2"));
+        Assert.False(SoftEtherOutput.ListContains(nicList, "vpn"));
         Assert.False(SoftEtherOutput.ListContains(nicList, "other"));
     }
 
