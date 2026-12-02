@@ -19,6 +19,28 @@ public sealed class SoftEtherTunnelManagerTests
     }
 
     [Fact]
+    public void Existing_account_is_reconciled_to_server_and_hub()
+    {
+        var args = SoftEtherTunnelManager.BuildAccountSetArguments("CSLVPN", "v.csl.by:5555", "CSL");
+        Assert.Equal("AccountSet CSLVPN /SERVER:v.csl.by:5555 /HUB:CSL", args);
+    }
+
+    [Fact]
+    public void Existing_account_username_is_reconciled_to_device_id()
+    {
+        var deviceId = Guid.Parse("83e1d3c4-76b8-4de8-a3e8-3912b10e4845");
+        var args = SoftEtherTunnelManager.BuildAccountUsernameSetArguments("CSLVPN", deviceId);
+        Assert.Equal("AccountUsernameSet CSLVPN /USERNAME:83e1d3c4-76b8-4de8-a3e8-3912b10e4845", args);
+    }
+
+    [Fact]
+    public void Existing_account_adapter_is_reconciled()
+    {
+        var args = SoftEtherTunnelManager.BuildAccountNicSetArguments("CSLVPN", "VPN2");
+        Assert.Equal("AccountNicSet CSLVPN /NICNAME:VPN2", args);
+    }
+
+    [Fact]
     public void Password_arguments_request_radius_auth_without_embedding_the_secret()
     {
         var args = SoftEtherTunnelManager.BuildPasswordArguments("CSLVPN");
@@ -46,9 +68,10 @@ public sealed class SoftEtherTunnelManagerTests
         const string nicList = """
             Item                           |Value
             -------------------------------+---------------------------------------
-            Virtual Network Adapter Name   |VPN Client Adapter - CSLVPN
+            Virtual Network Adapter Name   |VPN Client Adapter - VPN2
             """;
-        Assert.True(SoftEtherOutput.ListContains(nicList, "cslvpn"));
+        Assert.True(SoftEtherOutput.ListContains(nicList, "vpn2"));
+        Assert.False(SoftEtherOutput.ListContains(nicList, "vpn"));
         Assert.False(SoftEtherOutput.ListContains(nicList, "other"));
     }
 
