@@ -60,7 +60,7 @@ public sealed class SoftEtherTunnelManagerTests
     }
 
     [Fact]
-    public void Netsh_arguments_use_windows_interface_name_without_default_gateway()
+    public void Netsh_arguments_set_static_address_without_default_gateway()
     {
         var args = SoftEtherTunnelManager.BuildNetshArguments(
             "VPN2 - VPN Client", "10.255.0.42", "255.255.252.0", "none");
