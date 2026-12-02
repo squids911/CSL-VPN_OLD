@@ -186,7 +186,8 @@ public sealed class AdminUiTests(ApiFixture fixture)
     [Fact]
     public async Task Login_over_https_sets_secure_cookie()
     {
-        using var client = fixture.CreateClient(new WebApplicationFactoryClientOptions
+        using var isolatedFactory = fixture.WithWebHostBuilder(_ => { });
+        using var client = isolatedFactory.CreateClient(new WebApplicationFactoryClientOptions
         {
             AllowAutoRedirect = false,
         });

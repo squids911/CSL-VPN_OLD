@@ -70,7 +70,7 @@ public sealed class SoftEtherTunnelManagerTests
         const string nicList = """
             Item                           |Value
             -------------------------------+---------------------------------------
-            Virtual Network Adapter Name   |VPN Client Adapter - CSLVPN
+            Virtual Network Adapter Name   |VPN Client Adapter - VPN2
             """;
         Assert.True(SoftEtherOutput.ListContains(nicList, "cslvpn"));
         Assert.False(SoftEtherOutput.ListContains(nicList, "cslvpn2"));

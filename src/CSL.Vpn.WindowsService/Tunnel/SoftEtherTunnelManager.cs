@@ -10,18 +10,9 @@ public enum TunnelLinkStatus
 }
 
 /// <summary>
-/// Data-plane prototype: drives the bundled SoftEther VPN Client
-/// (vpnclient/vpncmd) so the machine joins the L2 segment on hub "CSL".
-///
-/// Layout: a virtual NIC "CSLVPN", one connection account named "CSLVPN"
-/// authenticating to v.csl.by:5555 with the device GUID as username and the
-/// control-plane credential as RADIUS password. After the link is up the
-/// control-plane-assigned address is set statically on the adapter — the hub
-/// has no DHCP (SecureNAT is disabled), the address pool is owned by the
-/// control plane.
-///
-/// Experimental until validated on real Windows hardware; disabled unless
-/// Tunnel:Enabled is true.
+/// Drives the bundled SoftEther VPN Client so the machine joins the L2
+/// segment on hub "CSL". The control-plane credential is supplied as the
+/// RADIUS password over stdin and is never placed on the process command line.
 /// </summary>
 public sealed class SoftEtherTunnelManager(
     ILogger<SoftEtherTunnelManager> logger,
@@ -34,19 +25,13 @@ public sealed class SoftEtherTunnelManager(
     private string? _appliedFingerprint;
 
     public bool Enabled => configuration.GetValue("Tunnel:Enabled", false);
-
     public string Server => configuration["Tunnel:Server"] ?? "v.csl.by:5555";
-
     public string Hub => configuration["Tunnel:Hub"] ?? "CSL";
-
     public string NicName => configuration["Tunnel:NicName"] ?? "CSLVPN";
-
     public string AccountName => configuration["Tunnel:AccountName"] ?? "CSLVPN";
 
     public string SubnetMask => configuration["Tunnel:SubnetMask"] ?? "255.255.252.0";
-
-    public string SoftEtherDir =>
-        configuration["Tunnel:SoftEtherDir"] ?? @"C:\Program Files\CSL VPN\softether";
+    public string SoftEtherDir => configuration["Tunnel:SoftEtherDir"] ?? @"C:\Program Files\CSL VPN\softether";
 
     private string VpnCmdPath
     {
@@ -60,11 +45,6 @@ public sealed class SoftEtherTunnelManager(
     /// <summary>The display name SoftEther gives the virtual NIC.</summary>
     public string AdapterDisplayName => $"VPN Client Adapter - {NicName}";
 
-    /// <summary>
-    /// Brings the tunnel up and applies the control-plane address. No-op
-    /// (cheap) when the same device/credential/address is already applied and
-    /// the link is connected. Returns true when the link is connected.
-    /// </summary>
     public async Task<bool> EnsureConnectedAsync(
         Guid deviceId, string credential, string address, CancellationToken cancellationToken)
     {
@@ -329,7 +309,6 @@ public sealed class SoftEtherTunnelManager(
     internal sealed record CommandResult(int ExitCode, string Output);
 }
 
-/// <summary>Tolerant parsers for vpncmd's human-readable output.</summary>
 public static class SoftEtherOutput
 {
     public static bool ListContains(string output, string name)
