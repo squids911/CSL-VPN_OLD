@@ -22,6 +22,7 @@ DefaultDirName={autopf}\CSL VPN
 DefaultGroupName=CSL VPN
 UninstallDisplayName=CSL VPN
 UninstallDisplayIcon={app}\agent\CSL.Vpn.WindowsService.exe
+SetupIconFile={#StageDir}\csl-vpn.ico
 OutputDir={#OutputDir}
 OutputBaseFilename=CSL-VPN-Setup-{#AppVersion}
 ArchitecturesAllowed=x64
@@ -56,6 +57,7 @@ Source: "{#StageDir}\THIRD-PARTY-NOTICES.txt"; DestDir: "{app}"; Flags: ignoreve
 Source: "{#StageDir}\THIRD-PARTY-LICENSE-SoftEther-Apache-2.0.txt"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
+Name: "{autoprograms}\CSL VPN\CSL VPN"; Filename: "{app}\tray\CSL.Vpn.WindowsTray.exe"; WorkingDir: "{app}"; IconFilename: "{app}\tray\CSL.Vpn.WindowsTray.exe"
 Name: "{autoprograms}\CSL VPN\Uninstall CSL VPN"; Filename: "{uninstallexe}"
 
 [UninstallRun]
