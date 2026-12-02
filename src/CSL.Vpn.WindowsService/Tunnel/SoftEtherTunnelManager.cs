@@ -128,9 +128,6 @@ public sealed class SoftEtherTunnelManager(
     public static string BuildAccountNicSetArguments(string account, string nic) =>
         $"AccountNicSet {account} /NICNAME:{nic}";
 
-    public static string BuildAccountDetailArguments(string account) =>
-        $"AccountDetailSet {account} /NOTRACK:yes";
-
     public static string BuildPasswordArguments(string account) =>
         $"AccountPasswordSet {account} /TYPE:radius";
 
@@ -191,8 +188,6 @@ public sealed class SoftEtherTunnelManager(
             BuildAccountUsernameSetArguments(AccountName, deviceId), "AccountUsernameSet", cancellationToken);
         await RunRequiredVpnCmdAsync(
             BuildAccountNicSetArguments(AccountName, NicName), "AccountNicSet", cancellationToken);
-        await RunRequiredVpnCmdAsync(
-            BuildAccountDetailArguments(AccountName), "AccountDetailSet", cancellationToken);
     }
 
     private async Task RunRequiredVpnCmdAsync(
