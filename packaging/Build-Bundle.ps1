@@ -15,10 +15,31 @@ Remove-Item -Recurse -Force $out -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force $stage, $download | Out-Null
 New-Item -ItemType Directory -Force (Join-Path $stage 'agent'), (Join-Path $stage 'tray'), (Join-Path $stage 'softether') | Out-Null
 
+# Generate one consistent CSL VPN icon for the two CSL executables and setup.
+Add-Type -AssemblyName System.Drawing
+$iconPath = Join-Path $stage 'csl-vpn.ico'
+$bitmap = [System.Drawing.Bitmap]::new(256, 256)
+$graphics = [System.Drawing.Graphics]::FromImage($bitmap)
+$graphics.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
+$graphics.Clear([System.Drawing.Color]::Transparent)
+$path = [System.Drawing.Drawing2D.GraphicsPath]::new()
+$path.AddArc(8, 8, 64, 64, 180, 90); $path.AddArc(184, 8, 64, 64, 270, 90); $path.AddArc(184, 184, 64, 64, 0, 90); $path.AddArc(8, 184, 64, 64, 90, 90); $path.CloseFigure()
+$graphics.FillPath([System.Drawing.SolidBrush]::new([System.Drawing.Color]::FromArgb(255, 20, 48, 86)), $path)
+$networkPen = [System.Drawing.Pen]::new([System.Drawing.Color]::FromArgb(255, 91, 190, 255), 17)
+$networkPen.StartCap = [System.Drawing.Drawing2D.LineCap]::Round; $networkPen.EndCap = [System.Drawing.Drawing2D.LineCap]::Round
+$graphics.DrawLine($networkPen, 80, 85, 128, 174); $graphics.DrawLine($networkPen, 128, 174, 178, 78)
+$nodeBrush = [System.Drawing.SolidBrush]::new([System.Drawing.Color]::FromArgb(255, 245, 250, 255))
+foreach ($point in @(@(80,85), @(178,78), @(128,174))) { $graphics.FillEllipse($nodeBrush, $point[0]-23, $point[1]-23, 46, 46) }
+$graphics.FillEllipse([System.Drawing.SolidBrush]::new([System.Drawing.Color]::FromArgb(255, 65, 210, 145)), 174, 174, 34, 34)
+$hIcon = $bitmap.GetHicon()
+$icon = [System.Drawing.Icon]::FromHandle($hIcon)
+$iconStream = [System.IO.File]::Create($iconPath); $icon.Save($iconStream); $iconStream.Dispose()
+$icon.Dispose(); $bitmap.Dispose(); $graphics.Dispose(); $path.Dispose(); $networkPen.Dispose(); $nodeBrush.Dispose()
+
 $agentArgs = @('publish', (Join-Path $repo 'src/CSL.Vpn.WindowsService/CSL.Vpn.WindowsService.csproj'),
     '--configuration', 'Release', '--runtime', 'win-x64', '--self-contained', 'true',
     '-p:PublishSingleFile=true', '-p:IncludeNativeLibrariesForSelfExtract=true',
-    '-p:DebugType=None', '-p:DebugSymbols=false', '--output', (Join-Path $stage 'agent'))
+    '-p:DebugType=None', '-p:DebugSymbols=false', "-p:ApplicationIcon=$iconPath", '--output', (Join-Path $stage 'agent'))
 & dotnet @agentArgs
 if ($LASTEXITCODE -ne 0) { throw 'Windows Service publish failed.' }
 Set-Content -Path (Join-Path $stage 'agent/version.txt') -Value $Version -Encoding ascii
@@ -26,7 +47,7 @@ Set-Content -Path (Join-Path $stage 'agent/version.txt') -Value $Version -Encodi
 $trayArgs = @('publish', (Join-Path $repo 'src/CSL.Vpn.WindowsTray/CSL.Vpn.WindowsTray.csproj'),
     '--configuration', 'Release', '--runtime', 'win-x64', '--self-contained', 'true',
     '-p:PublishSingleFile=true', '-p:IncludeNativeLibrariesForSelfExtract=true',
-    '-p:DebugType=None', '-p:DebugSymbols=false', '--output', (Join-Path $stage 'tray'))
+    '-p:DebugType=None', '-p:DebugSymbols=false', "-p:ApplicationIcon=$iconPath", '--output', (Join-Path $stage 'tray'))
 & dotnet @trayArgs
 if ($LASTEXITCODE -ne 0) { throw 'Windows Tray publish failed.' }
 
@@ -183,7 +204,7 @@ CSL VPN $Version
 
 Single x64 installer containing the CSL VPN Service, Tray, and SoftEther VPN Client 4.44 Build 9807 RTM.
 Run as Administrator. At first Windows logon, enter the network password in the CSL VPN tray menu to register this device automatically.
-The service runs before logon and keeps the tunnel active after enrollment.
+The service runs before logon. If the administrator enables the tunnel, the service maintains it after enrollment.
 Device identity is preserved by default when uninstalling.
 "@ | Set-Content -Path (Join-Path $stage 'README.txt') -Encoding utf8
 

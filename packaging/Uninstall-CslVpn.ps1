@@ -39,21 +39,8 @@ function Remove-ServiceRegistration([string]$Name) {
 Remove-ServiceRegistration 'CSL VPN Agent'
 Remove-ServiceRegistration 'CSL VPN Client'
 
-$markerPath = Join-Path $dataDir 'softether-managed-by-cslvpn.txt'
-$markerRoot = if (Test-Path $markerPath) { (Get-Content -Raw $markerPath).Trim() } else { '' }
-if ($markerRoot -and [string]::Equals($markerRoot, $installRoot, [StringComparison]::OrdinalIgnoreCase)) {
-    $softEtherExeFile = Get-ChildItem -Path (Join-Path $installRoot 'softether') -Filter 'vpnclient_x64.exe' -File -Recurse | Select-Object -First 1
-    $softEtherExe = if ($softEtherExeFile) { $softEtherExeFile.FullName } else { '' }
-    $softEtherService = Get-Service -Name 'SEVPNCLIENT' -ErrorAction SilentlyContinue
-    if ($softEtherService -and $softEtherService.Status -ne 'Stopped') {
-        Stop-Service -Name 'SEVPNCLIENT' -Force -ErrorAction SilentlyContinue
-    }
-    if ($softEtherExe -and (Test-Path $softEtherExe)) {
-        Start-Process -FilePath $softEtherExe -ArgumentList '/uninstall' -WorkingDirectory (Split-Path $softEtherExe) -Wait -WindowStyle Hidden
-    }
-    Remove-ServiceRegistration 'SEVPNCLIENT'
-    Remove-Item -Force $markerPath -ErrorAction SilentlyContinue
-}
+# SoftEther may be shared with other VPN clients. Never stop, uninstall, or
+# delete SEVPNCLIENT, its binaries, or its configuration during CSL uninstall.
 
 if ($Purge) {
     Remove-Item -Recurse -Force $dataDir -ErrorAction SilentlyContinue
