@@ -1,312 +1,312 @@
-# CSL VPN — Project Guide for AI Assistants and Developers
+# CSL VPN — руководство по проекту для ИИ-ассистентов и разработчиков
 
-> **Purpose:** This document is a technical hand-off for another AI assistant or engineer who must understand, maintain, debug, extend, build, or deploy CSL VPN. Read it before changing code. The current source and automated tests are authoritative if implementation details differ from this guide.
+> **Назначение:** это техническое руководство предназначено для другой нейросети или инженера, которым необходимо изучить, сопровождать, отлаживать, развивать, собирать или развёртывать CSL VPN. Прочитайте его перед изменением кода. Если сведения в этом документе расходятся с реализацией, приоритет имеют текущий исходный код и автоматические тесты.
 
-## 1. Project summary
+## 1. Обзор проекта
 
-CSL VPN is a centrally managed private Ethernet-style VPN for Windows computers. The product goal is a Radmin VPN-like private network with centralized enrollment and administration. The Windows VPN agent must operate as a service before an interactive user signs in.
+CSL VPN — централизованно управляемая частная VPN-сеть Ethernet-типа для компьютеров Windows. Цель продукта — создать частную сеть по принципу Radmin VPN с централизованной регистрацией устройств и администрированием. Агент VPN в Windows должен работать в виде службы ещё до входа пользователя в систему.
 
-The architecture has two separate planes:
+Архитектура разделена на два независимых уровня:
 
-1. **Control plane:** ASP.NET Core API and PostgreSQL. It enrolls devices, issues individual credentials, allocates private IPv4 addresses, tracks heartbeats and sessions, enforces device lifecycle rules, and provides operator administration.
-2. **Data plane:** SoftEther VPN Server and the bundled SoftEther VPN Client on Windows. It carries VPN traffic and provides the virtual Ethernet adapter.
+1. **Уровень управления (Control Plane):** API на ASP.NET Core и PostgreSQL. Он регистрирует устройства, выдаёт индивидуальные учётные данные, распределяет частные IPv4-адреса, отслеживает heartbeat-запросы и сессии, применяет правила жизненного цикла устройств и предоставляет интерфейс администрирования.
+2. **Уровень передачи данных (Data Plane):** SoftEther VPN Server и встроенный в клиент Windows SoftEther VPN Client. Они передают VPN-трафик и предоставляют виртуальный Ethernet-адаптер.
 
-The Windows client contains:
-- **Agent service** (Windows service name: CSL VPN Agent): runs as LocalSystem, starts automatically, maintains device identity, talks to the API, sends heartbeats, and optionally configures/maintains the SoftEther tunnel.
-- **Tray application** (CSL.Vpn.WindowsTray.exe): runs in the signed-in user's session, displays status, collects the initial network password, and requests update checks.
-- **SoftEther VPN Client payload:** bundled in the installer and driven by the agent through vpncmd.
+Клиент Windows состоит из следующих компонентов:
+- **Служба агента** (имя службы Windows: CSL VPN Agent): работает от имени LocalSystem, запускается автоматически, хранит идентификатор устройства, взаимодействует с API, отправляет heartbeat-запросы и при необходимости настраивает и поддерживает туннель SoftEther.
+- **Приложение в системном трее** (CSL.Vpn.WindowsTray.exe): работает в пользовательском сеансе, отображает состояние, запрашивает первоначальный пароль сети и позволяет запускать проверку обновлений.
+- **Компоненты SoftEther VPN Client:** входят в установщик и управляются агентом через vpncmd.
 
-The repository also contains the control-plane API, PostgreSQL migrations, RADIUS facade, optional SoftEther per-device IP ACL reconciliation, server-rendered admin UI, Docker Compose deployment, host updater, Windows packaging, tests, and GitHub Actions workflows.
+В репозитории также находятся API уровня управления, миграции PostgreSQL, RADIUS-фасад, необязательная синхронизация IP ACL для отдельных устройств SoftEther, веб-интерфейс администратора с серверной генерацией HTML, конфигурация Docker Compose, механизм обновления сервера, средства сборки Windows-пакета, тесты и сценарии GitHub Actions.
 
-Repository: https://github.com/squids911/CSL-VPN
+Репозиторий: https://github.com/squids911/CSL-VPN
 
-## 2. Product goals and invariants
+## 2. Цели продукта и неизменяемые требования
 
-These are product-level constraints. Do not casually change them while fixing an implementation bug.
+Это ограничения уровня продукта. Не меняйте их попутно при исправлении ошибок реализации.
 
-- Windows is the initial client platform.
-- The agent must work as a Windows service before user logon. The tray is not responsible for keeping the VPN tunnel alive.
-- The VPN is intended to behave as a private L2/Ethernet network, not as a full-tunnel Internet VPN.
-- Client VPN addresses belong to 10.255.0.0/22, mask 255.255.252.0.
-- The SoftEther hub name is CSL.
-- The VPN client must not receive or install a default gateway through the VPN adapter. The VPN must not hijack normal Internet routing.
-- Each enrolled installation has a stable device GUID, unique display name, unique VPN address, and individual high-entropy credential.
-- The shared network password authorizes enrollment. It is not the ongoing VPN credential and is not required again during ordinary operation.
-- Device credentials are individual and revocable. Never replace them with a shared VPN credential.
-- Device identity should survive normal upgrades and reinstalls because it is stored under ProgramData.
-- A device inactive for more than 14 days is eligible for expiry and address release. It may enroll again using the network password and receive a new address.
-- An administrator-revoked device must not self-reactivate merely by entering the network password.
-- A device must have at most one active control-plane session.
-- The API/database must not store raw network passwords, raw device credentials, or raw admin keys.
-- PostgreSQL must not be casually deleted, recreated, or rolled back during an API deployment.
-- A healthy API does not prove that the SoftEther tunnel or L2 traffic works.
+- Первоначальная клиентская платформа — Windows.
+- Агент должен работать как служба Windows ещё до входа пользователя в систему. Работа VPN-туннеля не должна зависеть от приложения в трее.
+- VPN должна работать как частная сеть L2/Ethernet, а не как полнотуннельная VPN для доступа в Интернет.
+- VPN-адреса клиентов входят в подсеть 10.255.0.0/22, маска 255.255.252.0.
+- Имя хаба SoftEther — CSL.
+- VPN-клиент не должен получать или устанавливать шлюз по умолчанию через VPN-адаптер. VPN не должна перехватывать обычную маршрутизацию в Интернет.
+- Каждая зарегистрированная установка имеет постоянный GUID устройства, уникальное отображаемое имя, уникальный VPN-адрес и индивидуальные криптографически стойкие учётные данные.
+- Общий пароль сети используется для регистрации устройства. Он не является постоянным паролем VPN и не должен повторно запрашиваться при обычной работе.
+- Учётные данные каждого устройства индивидуальны и могут быть отозваны. Не заменяйте их общими VPN-учётными данными.
+- Идентификатор устройства должен сохраняться при обычных обновлениях и переустановках, поскольку он хранится в ProgramData.
+- Если устройство неактивно более 14 дней, оно может быть признано просроченным, а его IP-адрес — освобождён. После этого устройство может зарегистрироваться заново с помощью пароля сети и получить новый адрес.
+- Устройство, отозванное администратором, не должно самостоятельно восстанавливать доступ только за счёт повторного ввода пароля сети.
+- У устройства может быть не более одной активной сессии уровня управления.
+- API и база данных не должны хранить исходные пароли сети, исходные учётные данные устройств или исходные ключи администратора.
+- Нельзя без необходимости удалять, пересоздавать или откатывать PostgreSQL во время развёртывания обновления API.
+- Исправное состояние API не доказывает, что SoftEther-туннель или передача L2-трафика работают.
 
-### Transport requirement
+### Требование к транспорту
 
-The product design calls for both TCP and UDP transport paths because some networks block one or the other. SoftEther supports TCP transport and UDP acceleration. Do not claim that independent selectable TCP-only and UDP-only client modes are complete unless the current client/server configuration and tests prove it. Verify the actual SoftEther listener, client account settings, firewall/NAT rules, and deployment configuration before changing or documenting transport behaviour.
+По замыслу продукта должны поддерживаться транспортные пути TCP и UDP, поскольку некоторые сети блокируют один из них. SoftEther поддерживает TCP-транспорт и UDP-ускорение. Не утверждайте, что независимые режимы клиента «только TCP» и «только UDP» реализованы, если это не подтверждено текущей конфигурацией клиента/сервера и тестами. Перед изменением или документированием поведения транспорта проверьте реальные слушающие порты SoftEther, настройки клиентского аккаунта, правила firewall/NAT и конфигурацию развёртывания.
 
-## 3. Technology stack
+## 3. Технологический стек
 
-| Area | Technology |
+| Область | Технология |
 |---|---|
-| Deployed server OS | Ubuntu Server 26.04 LTS |
-| Control plane | ASP.NET Core / .NET 10 |
-| Database | PostgreSQL 17 |
-| Containers | Docker Compose |
-| VPN server | SoftEther VPN Server |
-| Windows VPN engine | SoftEther VPN Client 4.44 Build 9807 RTM |
-| Windows agent | .NET 10 Worker Service + Windows Service integration |
-| Windows tray | .NET 10 Windows Forms |
-| Installer | Inno Setup |
-| CI | GitHub Actions on Windows and Ubuntu runners |
-| Release distribution | Stable GitHub Releases + SHA-256 verification |
+| ОС сервера | Ubuntu Server 26.04 LTS |
+| Уровень управления | ASP.NET Core / .NET 10 |
+| База данных | PostgreSQL 17 |
+| Контейнеры | Docker Compose |
+| VPN-сервер | SoftEther VPN Server |
+| VPN-движок Windows | SoftEther VPN Client 4.44 Build 9807 RTM |
+| Агент Windows | .NET 10 Worker Service + интеграция со службой Windows |
+| Приложение в трее Windows | .NET 10 Windows Forms |
+| Установщик | Inno Setup |
+| CI | GitHub Actions на Windows- и Ubuntu-раннерах |
+| Распространение релизов | Стабильные GitHub Releases + проверка SHA-256 |
 
-The current source version is defined in Directory.Build.props. Do not assume the current version from a historical README line, an Inno Setup fallback, or an old installer filename. Check Directory.Build.props, packaging/CSL-VPN.iss, and the release workflow together.
+Текущая версия исходного кода определяется в Directory.Build.props. Не определяйте версию по старой строке README, резервному значению Inno Setup или имени старого установщика. Проверяйте Directory.Build.props, packaging/CSL-VPN.iss и workflow публикации релизов совместно.
 
-## 4. Architecture
+## 4. Архитектура
 
 ~~~text
-                  ADMINISTRATOR
+                  АДМИНИСТРАТОР
                        |
-                Browser / HTTPS
+                Браузер / HTTPS
                        |
-                 Reverse proxy
+                 Обратный прокси
                        |
-                Control Plane API
-                ASP.NET Core :8080
+                 API уровня управления
+                 ASP.NET Core :8080
                  /      |       \
                 /       |        \
-          PostgreSQL  Admin UI   RADIUS facade
-                                   UDP/1812
+          PostgreSQL  Веб-интерфейс  RADIUS-фасад
+                       администратора UDP/1812
                                       |
                                 SoftEther VPN Server
-                                  hub "CSL"
+                                  хаб "CSL"
                                       |
-                              SoftEther VPN protocol
+                              Протокол SoftEther VPN
                                       |
-                         Windows SoftEther VPN Client
+                         SoftEther VPN Client Windows
                                       |
-                              VPN virtual adapter
+                              Виртуальный VPN-адаптер
                                       |
-                         Windows service + tray app
+                         Служба Windows + приложение в трее
 ~~~
 
-This is a conceptual diagram. The API container publishes its HTTP API on a configured host bind address/port and publishes the RADIUS UDP port on host loopback only. SoftEther normally runs on the VPN server host and sends RADIUS requests to that loopback listener.
+Это концептуальная схема. Контейнер API публикует HTTP API на настроенном адресе и порту хоста, а UDP-порт RADIUS — только на loopback-интерфейсе хоста. Обычно SoftEther работает непосредственно на VPN-сервере и отправляет RADIUS-запросы на этот локальный адрес.
 
-### Control-plane responsibilities
+### Обязанности уровня управления
 
-- Validate the shared network password during enrollment.
-- Create or reactivate a device identity subject to lifecycle policy.
-- Allocate a unique IPv4 address from the pool.
-- Generate an individual device credential and persist only its hash.
-- Authenticate device heartbeats and disconnect requests.
-- Maintain device last-seen timestamps and session leases.
-- Expire inactive devices and release their addresses.
-- Revoke devices administratively.
-- Authenticate SoftEther RADIUS requests against active device credentials.
-- Optionally reconcile per-device SoftEther access rules binding a device GUID to its allocated IP.
-- Expose authenticated operator endpoints and the HTML admin UI.
-- Apply database migrations before accepting traffic.
+- Проверять общий пароль сети при регистрации устройства.
+- Создавать или повторно активировать идентификатор устройства с учётом правил жизненного цикла.
+- Выделять уникальный IPv4-адрес из пула.
+- Генерировать индивидуальные учётные данные устройства и сохранять только их хеш.
+- Аутентифицировать heartbeat-запросы устройств и запросы отключения.
+- Поддерживать временные метки последней активности и аренды сессий.
+- Признавать неактивные устройства просроченными и освобождать их адреса.
+- Отзывать устройства по решению администратора.
+- Проверять RADIUS-запросы SoftEther по индивидуальным учётным данным активных устройств.
+- При необходимости синхронизировать правила доступа SoftEther, связывающие GUID устройства с выделенным ему IP-адресом.
+- Предоставлять защищённые административные API-методы и HTML-интерфейс.
+- Применять миграции базы данных до начала обслуживания запросов.
 
-### Data-plane responsibilities
+### Обязанности уровня передачи данных
 
-- Establish the SoftEther connection to hub CSL.
-- Authenticate using the device GUID as the RADIUS user name and the individual device credential as the RADIUS password.
-- Attach the Windows virtual adapter to the private network.
-- Configure the allocated IPv4 address and subnet mask.
-- Do not configure a default gateway.
-- Recover from disconnects and service restarts.
+- Устанавливать соединение SoftEther с хабом CSL.
+- Выполнять аутентификацию: GUID устройства используется как RADIUS User-Name, индивидуальные учётные данные устройства — как RADIUS User-Password.
+- Подключать виртуальный адаптер Windows к частной сети.
+- Настраивать выделенный IPv4-адрес и маску подсети.
+- Не настраивать шлюз по умолчанию.
+- Восстанавливать соединение после разрывов и перезапуска службы.
 
-## 5. Enrollment and device lifecycle
+## 5. Регистрация и жизненный цикл устройства
 
-### First enrollment
+### Первичная регистрация
 
-1. Installer deploys the Windows agent, tray, and SoftEther payload.
-2. Windows service starts as LocalSystem and creates or loads a persistent device GUID.
-3. With no valid device credential, the agent enters waiting_for_network_password.
-4. Tray observes this state and prompts the user for the shared network password.
-5. Tray sends the password to the service over the local named pipe CSL.Vpn.NetworkEnrollment. The password must not be written to a file, command line, or log.
-6. Service sends HTTPS POST /enroll with the password, display name, and device GUID.
-7. API validates the password against the stored PBKDF2-SHA256 verifier.
-8. API allocates an address, creates/updates the device record, generates a unique device credential, stores only its hash, and returns the credential once.
-9. Service stores the credential locally in the protected ProgramData identity file.
-10. Service begins heartbeats. If the SoftEther tunnel is enabled, it configures the SoftEther client and applies the allocated address.
+1. Установщик устанавливает агент Windows, приложение в трее и компоненты SoftEther.
+2. Служба Windows запускается от имени LocalSystem и создаёт либо загружает постоянный GUID устройства.
+3. Если действующих учётных данных устройства нет, агент переходит в состояние waiting_for_network_password.
+4. Приложение в трее обнаруживает это состояние и запрашивает общий пароль сети.
+5. Приложение передаёт пароль службе через локальный именованный канал CSL.Vpn.NetworkEnrollment. Пароль нельзя записывать в файл, аргументы командной строки или журналы.
+6. Служба отправляет HTTPS POST /enroll с паролем, отображаемым именем и GUID устройства.
+7. API проверяет пароль по сохранённому верификатору PBKDF2-SHA256.
+8. API выделяет адрес, создаёт или обновляет запись устройства, генерирует уникальные учётные данные, сохраняет только их хеш и один раз возвращает исходное значение клиенту.
+9. Служба сохраняет учётные данные локально в защищённом файле идентификатора в ProgramData.
+10. Служба начинает отправлять heartbeat-запросы. Если туннель SoftEther включён, она настраивает клиент SoftEther и назначает выделенный адрес.
 
-The normal initial display name is the Windows machine name. Duplicate display names must be resolved without creating duplicates; current client/server logic may use a GUID suffix as a fallback.
+Обычно первоначальное отображаемое имя совпадает с именем компьютера Windows. Дублирующиеся имена необходимо разрешать без создания дубликатов; текущая логика клиента/сервера может использовать суффикс GUID в качестве запасного варианта.
 
-### Persistent Windows identity
+### Постоянная идентификация Windows
 
-Default data directory: C:\ProgramData\CSL VPN\
+Каталог данных по умолчанию: C:\ProgramData\CSL VPN\
 
-Important files:
-- device-id.txt — persistent device GUID;
-- identity.json — device GUID and individual credential;
-- revoked-device-id.txt — local revocation marker;
-- state.json — status consumed by the tray;
-- updates\ — updater status and last-check metadata.
+Важные файлы:
+- device-id.txt — постоянный GUID устройства;
+- identity.json — GUID устройства и индивидуальные учётные данные;
+- revoked-device-id.txt — локальный маркер отзыва;
+- state.json — состояние, которое читает приложение в трее;
+- updates\ — состояние обновления и метаданные последней проверки.
 
-The identity store applies restrictive Windows ACLs to the data directory and credential file, intended to limit access to SYSTEM and Administrators. Preserve this protection when changing storage or installer logic. Never log the credential or include it in diagnostic output.
+Хранилище идентификатора устанавливает ограничительные ACL Windows на каталог данных и файл учётных данных. Предполагается, что доступ к ним имеют только SYSTEM и Administrators. Сохраняйте эту защиту при изменении механизма хранения или логики установщика. Никогда не записывайте учётные данные в журналы или диагностический вывод.
 
-### Heartbeats and session leases
+### Heartbeat и аренда сессии
 
-- Default heartbeat interval: 60 seconds; configurable, with a code-enforced minimum of 10 seconds.
-- Successful heartbeat refreshes device last-seen and the active session heartbeat.
-- A partial unique database index enforces at most one active session per device.
-- Heartbeat response supplies the allocated VPN address and session information.
-- Agent retries transient failures rather than treating every network failure as revocation.
+- Интервал heartbeat по умолчанию — 60 секунд; он настраивается, но минимальное значение, разрешённое кодом, составляет 10 секунд.
+- Успешный heartbeat обновляет время последней активности устройства и heartbeat активной сессии.
+- Частичный уникальный индекс базы данных обеспечивает не более одной активной сессии на устройство.
+- Ответ heartbeat содержит выделенный VPN-адрес и информацию о сессии.
+- При временных сбоях сети агент повторяет запросы, а не трактует каждый сетевой сбой как отзыв учётных данных.
 
-### Expiry and revocation
+### Истечение срока и отзыв
 
-- Inactivity expiry policy is 14 days.
-- Expiry releases the old IP address and invalidates the old credential/session.
-- An expired device can re-enroll using the shared network password and may receive a different IP.
-- Administrative revocation is distinct from inactivity expiry and must remain permanent until an administrator explicitly takes a recovery action.
-- When the service learns that a device was revoked, it disconnects the local tunnel, clears local address/status, and marks the device locally revoked.
-- Preserve the distinction between inactive and admin revocation reasons.
+- Политика истечения срока неактивности — 14 дней.
+- При истечении срока старый IP-адрес освобождается, а старые учётные данные и сессия становятся недействительными.
+- Просроченное устройство может зарегистрироваться повторно с общим паролем сети и получить другой IP-адрес.
+- Административный отзыв отличается от истечения срока неактивности и должен оставаться постоянным, пока администратор явно не выполнит процедуру восстановления.
+- Получив сведения об отзыве устройства, служба отключает локальный туннель, очищает локальный адрес и состояние, а также помечает устройство как отозванное на локальном компьютере.
+- Сохраняйте различие между причиной «неактивно» и причиной «отозвано администратором».
 
-## 6. Addressing and routing
+## 6. Адресация и маршрутизация
 
-- VPN subnet: 10.255.0.0/22.
-- Mask: 255.255.252.0.
-- SoftEther-side gateway/TAP address used by the deployment: 10.255.0.1.
-- 10.255.0.1 is excluded from client allocation by migration 0002_exclude_gateway.sql.
-- Initial pool is generated from the /22 host range; after excluding the gateway, clients are allocated unique remaining addresses.
-- Client configuration must use gateway=none (or its equivalent) unless the product owner explicitly changes the isolation requirement.
-- Do not add a default route, DNS route, or Internet gateway as an incidental side effect of tunnel setup.
-- VPN adapter must not replace the machine's physical LAN default route.
+- VPN-подсеть: 10.255.0.0/22.
+- Маска: 255.255.252.0.
+- Адрес шлюза/TAP на стороне SoftEther, используемый в развёртывании: 10.255.0.1.
+- Адрес 10.255.0.1 исключён из пула клиентских адресов миграцией 0002_exclude_gateway.sql.
+- Первоначальный пул формируется из диапазона адресов /22; после исключения шлюза клиентам выделяются уникальные оставшиеся адреса.
+- В конфигурации клиента должно использоваться gateway=none (или эквивалент), если владелец продукта явно не изменит требование изоляции.
+- Не добавляйте маршрут по умолчанию, DNS-маршрут или интернет-шлюз как побочный эффект настройки туннеля.
+- VPN-адаптер не должен заменять основной шлюз физического сетевого интерфейса компьютера.
 
-When troubleshooting, inspect both the SoftEther virtual adapter and the Windows routing table. A successful API heartbeat does not prove the adapter has the right IP, mask, route, or L2 connectivity.
+При диагностике проверяйте и виртуальный адаптер SoftEther, и таблицу маршрутизации Windows. Успешный heartbeat API не доказывает, что адаптер получил правильные IP, маску, маршруты или L2-связность.
 
-## 7. Control-plane API
+## 7. API уровня управления
 
-Implementation: src/CSL.Vpn.ControlPlane/. Shared request/response DTOs: src/CSL.Vpn.Shared/.
+Реализация: src/CSL.Vpn.ControlPlane/. Общие DTO запросов и ответов: src/CSL.Vpn.Shared/.
 
-### Device-facing routes
+### Методы API для устройств
 
-| Method | Route | Purpose | Authentication |
+| Метод | Маршрут | Назначение | Аутентификация |
 |---|---|---|---|
-| POST | /enroll | Enroll/reactivate a device using shared network password | Password in request body; rate-limited |
-| POST | /session/heartbeat | Refresh device/session liveness and obtain allocated address | Bearer device credential |
-| POST | /session/disconnect | End the device's active session | Bearer device credential |
-| GET | /device/status | Read device status | Device-oriented route; verify current implementation before use |
+| POST | /enroll | Регистрация или повторная активация устройства по общему паролю сети | Пароль в теле запроса; действует ограничение частоты |
+| POST | /session/heartbeat | Обновление активности устройства/сессии и получение выделенного адреса | Bearer-учётные данные устройства |
+| POST | /session/disconnect | Завершение активной сессии устройства | Bearer-учётные данные устройства |
+| GET | /device/status | Получение состояния устройства | Метод для устройства; перед использованием проверьте текущую реализацию |
 
-The agent's typed HTTP wrapper is ControlPlaneClient.cs. Keep DTOs and API contract synchronized; update tests when request/response fields change.
+Типизированная HTTP-обёртка агента находится в ControlPlaneClient.cs. Синхронизируйте DTO и контракт API; при изменении полей запросов или ответов обновляйте тесты.
 
-### Operator API
+### Административный API
 
-Operator API is grouped under /admin and guarded by the X-Admin-Key header.
+Административные методы сгруппированы под /admin и защищены заголовком X-Admin-Key.
 
-| Method | Route | Purpose |
+| Метод | Маршрут | Назначение |
 |---|---|---|
-| GET | /admin/devices | List devices and current status |
-| POST | /admin/devices/{deviceId}/revoke | Revoke a device |
+| GET | /admin/devices | Получение списка устройств и их текущего состояния |
+| POST | /admin/devices/{deviceId}/revoke | Отзыв устройства |
 
-The API key is configured server-side as AdminApiKey (Docker Compose maps it from ADMIN_API_KEY). Never put the key in source control, documentation examples, shell history, screenshots, or logs.
+Ключ API задаётся на сервере параметром AdminApiKey (Docker Compose передаёт его из ADMIN_API_KEY). Никогда не помещайте ключ в систему контроля версий, примеры документации, историю командной строки, скриншоты или журналы.
 
-### Health endpoints
+### Проверка состояния
 
-| Route | Meaning |
+| Маршрут | Значение |
 |---|---|
-| GET /health/live | API process is running; does not test dependencies |
-| GET /health/ready | API can execute a trivial PostgreSQL query |
+| GET /health/live | Процесс API запущен; зависимости не проверяются |
+| GET /health/ready | API может выполнить простой запрос к PostgreSQL |
 
-Use readiness, not liveness, when deciding whether a deployment is ready to receive traffic.
+При определении готовности развёртывания к обслуживанию запросов используйте readiness, а не liveness.
 
-### Rate limits
+### Ограничение частоты запросов
 
-Current fixed-window limits:
-- enrollment: 30 requests per minute per client IP;
-- session operations: 120 requests per minute per client IP;
-- admin UI login: 10 requests per minute per client IP.
+Текущие ограничения с фиксированным окном:
+- регистрация: 30 запросов в минуту с одного IP клиента;
+- операции сессии: 120 запросов в минуту с одного IP клиента;
+- вход в административный интерфейс: 10 запросов в минуту с одного IP клиента.
 
-Forwarded client IP information is trusted only when the request comes from the explicitly configured trusted proxy. Do not blindly trust arbitrary X-Forwarded-For headers.
+Перенаправленный IP клиента считается доверенным только тогда, когда запрос пришёл от явно настроенного доверенного прокси. Не доверяйте произвольным заголовкам X-Forwarded-For.
 
-## 8. Administrator UI
+## 8. Интерфейс администратора
 
 URL: /admin/ui/
 
-Implementation:
+Реализация:
 - src/CSL.Vpn.ControlPlane/AdminUi/AdminUiEndpoints.cs
 - src/CSL.Vpn.ControlPlane/AdminUi/AdminUiAuth.cs
 
-Capabilities:
-- sign in with the server admin key;
-- list registered devices, addresses, session state, last-seen time, and enrollment time;
-- rename a device;
-- revoke/block a device;
-- download an RDP connection file for a device address;
-- view control-plane session/heartbeat history;
-- configure or rotate the shared network password;
-- request a server update;
-- sign out.
+Возможности:
+- вход с помощью ключа администратора сервера;
+- просмотр зарегистрированных устройств, адресов, состояния сессии, времени последней активности и времени регистрации;
+- переименование устройства;
+- отзыв/блокировка устройства;
+- скачивание файла подключения RDP для IP-адреса устройства;
+- просмотр истории сессий и heartbeat уровня управления;
+- настройка или смена общего пароля сети;
+- отправка запроса на обновление сервера;
+- выход из системы.
 
-Security:
-- stateless HMAC-SHA256 cookie session, keyed by the admin API key;
-- 12-hour cookie lifetime;
-- cookie is HttpOnly and SameSite=Strict;
-- Secure is set for direct HTTPS requests or HTTPS terminated by the explicitly trusted reverse proxy;
-- CSRF token is HMAC-bound to the admin cookie and required on state-changing forms;
-- login is rate-limited;
-- UI responses use restrictive Content Security Policy and anti-framing/content-type headers;
-- user-supplied values must be HTML-encoded before rendering.
+Безопасность:
+- сессия cookie без состояния на основе HMAC-SHA256, ключом служит ключ административного API;
+- срок действия cookie — 12 часов;
+- cookie имеет атрибуты HttpOnly и SameSite=Strict;
+- атрибут Secure устанавливается для прямых HTTPS-запросов или HTTPS, завершаемого явно доверенным обратным прокси;
+- CSRF-токен криптографически привязан к административной cookie и обязателен для форм, изменяющих состояние;
+- частота попыток входа ограничена;
+- ответы интерфейса используют строгую Content Security Policy и заголовки защиты от встраивания и неверной MIME-интерпретации;
+- пользовательские значения должны экранироваться для HTML перед отображением.
 
-### Important HTTP/HTTPS behaviour
+### Важное поведение HTTP/HTTPS
 
-When accessing the UI directly over plain HTTP on a trusted internal network, the session cookie is not marked Secure, otherwise the browser will not send it over HTTP. For HTTPS behind a reverse proxy, configure the trusted proxy address and ensure it sets X-Forwarded-Proto: https. API trusts this header for cookie security decisions only when the TCP peer address matches the configured trusted proxy.
+При прямом доступе к интерфейсу по обычному HTTP в доверенной внутренней сети cookie сессии не помечается атрибутом Secure, иначе браузер не будет отправлять её по HTTP. Для HTTPS за обратным прокси настройте адрес доверенного прокси и убедитесь, что он устанавливает X-Forwarded-Proto: https. API учитывает этот заголовок при определении защищённости cookie только тогда, когда TCP-соединение пришло от адреса настроенного доверенного прокси.
 
-Do not “fix” cookie login by globally disabling Secure cookies. Preserve the explicit trusted-proxy logic in AdminUiAuth.IsSecureRequest.
+Не пытайтесь «исправить» вход, отключая Secure для всех cookie. Сохраняйте явную логику доверенного прокси в AdminUiAuth.IsSecureRequest.
 
-## 9. SoftEther and RADIUS
+## 9. SoftEther и RADIUS
 
-The control plane contains a minimal RADIUS PAP facade used by SoftEther.
+Уровень управления содержит минимальный RADIUS PAP-фасад, используемый SoftEther.
 
-Expected authentication model:
-- SoftEther hub: CSL;
-- wildcard SoftEther user: *, configured for RADIUS authentication;
-- RADIUS User-Name: device GUID;
-- RADIUS User-Password: per-device credential;
-- API looks up the device and credential hash and rejects revoked/invalid identities.
+Ожидаемая схема аутентификации:
+- хаб SoftEther: CSL;
+- wildcard-пользователь SoftEther: *, настроенный на RADIUS-аутентификацию;
+- RADIUS User-Name: GUID устройства;
+- RADIUS User-Password: индивидуальные учётные данные устройства;
+- API находит устройство, проверяет хеш учётных данных и отклоняет отозванные или недействительные идентификаторы.
 
-Security notes:
-- RADIUS is UDP and must be bound/published only to loopback or a tightly controlled private interface. Compose publishes host UDP port 1812 on 127.0.0.1, not all interfaces.
-- RADIUS shared secret is separate from the per-device credential.
-- PAP uses the RADIUS packet password-obfuscation mechanism, not end-to-end TLS. The design relies on the RADIUS path remaining local to the VPN server host. Do not expose this listener to untrusted networks.
-- The control-plane credential is high entropy and must never be written to logs or process command-line arguments.
-- Windows tunnel manager passes the credential to vpncmd through standard input rather than embedding it in the command line.
+Замечания по безопасности:
+- RADIUS работает по UDP и должен быть привязан/опубликован только на loopback или строго контролируемом частном интерфейсе. Compose публикует UDP-порт хоста 1812 на 127.0.0.1, а не на всех интерфейсах.
+- Общий секрет RADIUS отличается от индивидуальных учётных данных устройства.
+- PAP использует механизм сокрытия пароля в RADIUS-пакете, но не обеспечивает сквозное TLS-шифрование. Архитектура предполагает, что RADIUS-трафик остаётся локальным в пределах VPN-сервера. Не открывайте этот порт для недоверенных сетей.
+- Учётные данные уровня управления имеют высокую энтропию и никогда не должны попадать в журналы или аргументы командной строки процессов.
+- Менеджер туннеля Windows передаёт учётные данные в vpncmd через стандартный ввод, а не в аргументах командной строки.
 
-### Optional SoftEther IP-binding enforcement
+### Необязательное ограничение IP в SoftEther
 
-SoftEtherIpBindingService can reconcile per-device access-list rules. When enabled:
-- each active device GUID is associated with its reserved address;
-- an allow rule permits that device identity only from its assigned /32;
-- a deny rule prevents that identity from using other addresses;
-- reconciler invalidates policy readiness before changing rules and restores readiness only after successful synchronization;
-- RADIUS remains fail-closed for devices whose policy has not been synchronized.
+SoftEtherIpBindingService может синхронизировать правила ACL для отдельных устройств. Если функция включена:
+- каждый активный GUID устройства связывается с зарезервированным адресом;
+- разрешающее правило позволяет этому устройству использовать только назначенный ему адрес /32;
+- запрещающее правило блокирует использование этим устройством других адресов;
+- перед изменением правил механизм синхронизации сбрасывает признак готовности политики и восстанавливает его только после успешной синхронизации;
+- RADIUS работает по принципу fail-closed для устройств, политика которых ещё не синхронизирована.
 
-Administrator-created SoftEther ACL rules must not conflict with reserved priorities. Current service reserves priorities 1 and 2; move unrelated administrator rules to priority 3 or higher. Check current implementation and tests before changing rule ordering or reconciliation semantics.
+Правила ACL, создаваемые администратором SoftEther, не должны конфликтовать с зарезервированными приоритетами. Текущая служба резервирует приоритеты 1 и 2; остальные административные правила следует размещать с приоритетом 3 и выше. Перед изменением порядка правил или логики синхронизации проверьте текущую реализацию и тесты.
 
-## 10. Windows client internals
+## 10. Внутреннее устройство клиента Windows
 
-### Windows service
+### Служба Windows
 
-Project: src/CSL.Vpn.WindowsService/
+Проект: src/CSL.Vpn.WindowsService/
 
-Service name: CSL VPN Agent.
+Имя службы: CSL VPN Agent.
 
-It hosts:
-- Worker — enrollment/heartbeat/revocation/tunnel lifecycle loop;
-- ControlPlaneClient — typed API client;
-- ClientIdentityStore — persistent identity and ACL handling;
-- ClientState — tray-facing state;
-- NetworkPasswordPipe — receives enrollment password from tray;
-- SoftEtherTunnelManager — manages SoftEther service, adapter, account, credential, and IP configuration;
-- ClientUpdateService — scheduled and manually requested GitHub Release updates.
+В состав входят:
+- Worker — цикл регистрации, heartbeat, обработки отзыва и жизненного цикла туннеля;
+- ControlPlaneClient — типизированный HTTP-клиент API;
+- ClientIdentityStore — постоянное хранение идентификатора и работа с ACL;
+- ClientState — состояние для приложения в трее;
+- NetworkPasswordPipe — получение пароля сети от приложения в трее;
+- SoftEtherTunnelManager — управление службой SoftEther, адаптером, аккаунтом, учётными данными и IP-конфигурацией;
+- ClientUpdateService — плановые и ручные обновления из GitHub Releases.
 
-The service content root is set to the executable directory because Windows services normally start with System32 as their working directory. Do not remove this behaviour without replacing it with a robust configuration path.
+Рабочий каталог службы устанавливается равным каталогу исполняемого файла, поскольку службы Windows обычно запускаются с рабочим каталогом System32. Не удаляйте это поведение, не заменив его надёжным способом поиска конфигурации.
 
-### Agent states
+### Состояния агента
 
-State names used by agent/tray include:
+Среди имён состояний, используемых агентом и приложением в трее:
 - waiting_for_network_password;
 - connected;
 - heartbeat_failed;
@@ -314,120 +314,120 @@ State names used by agent/tray include:
 - device_revoked;
 - error.
 
-Tray reads state JSON periodically (currently every five seconds). Keep state names and JSON field meanings synchronized between service and tray.
+Приложение в трее периодически читает JSON состояния (в настоящее время каждые пять секунд). Поддерживайте синхронность имён состояний и значений полей JSON между службой и приложением.
 
-### SoftEther tunnel manager
+### Менеджер туннеля SoftEther
 
-File: src/CSL.Vpn.WindowsService/Tunnel/SoftEtherTunnelManager.cs
+Файл: src/CSL.Vpn.WindowsService/Tunnel/SoftEtherTunnelManager.cs
 
-Responsibilities:
-- locate architecture-appropriate vpncmd executable;
-- ensure SoftEther VPN Client service is available;
-- ensure configured virtual NIC exists;
-- create/update account for hub CSL;
-- set RADIUS authentication mode and individual device credential;
-- connect and wait for link status;
-- configure assigned IPv4 address and mask;
-- ensure no default gateway is installed;
-- disconnect on revocation/shutdown.
+Обязанности:
+- находить подходящий для архитектуры исполняемый файл vpncmd;
+- проверять доступность службы SoftEther VPN Client;
+- проверять наличие настроенного виртуального сетевого адаптера;
+- создавать или обновлять аккаунт для хаба CSL;
+- устанавливать режим RADIUS-аутентификации и индивидуальные учётные данные устройства;
+- подключаться и ожидать состояния активного соединения;
+- настраивать выделенный IPv4-адрес и маску;
+- проверять, что шлюз по умолчанию не установлен;
+- отключать соединение при отзыве устройства или завершении работы.
 
-Default values visible in source:
-- server: v.csl.by:5555;
-- hub: CSL;
-- NIC name: CSLVPN;
-- account name: CSLVPN;
-- gateway: none;
-- subnet mask: 255.255.252.0;
-- SoftEther directory: C:\Program Files\CSL VPN\softether.
+Значения по умолчанию, обнаруженные в исходном коде:
+- сервер: v.csl.by:5555;
+- хаб: CSL;
+- имя сетевого адаптера: CSLVPN;
+- имя аккаунта: CSLVPN;
+- шлюз: none;
+- маска подсети: 255.255.252.0;
+- каталог SoftEther: C:\Program Files\CSL VPN\softether.
 
-Tunnel is optional and controlled by Tunnel:Enabled. Do not assume it is enabled in every build/deployment; inspect actual appsettings and installer output.
+Туннель необязателен и управляется параметром Tunnel:Enabled. Не предполагайте, что он включён в каждой сборке или конфигурации развёртывания; проверяйте фактический appsettings и содержимое установщика.
 
-### Tray application
+### Приложение в трее
 
-Project: src/CSL.Vpn.WindowsTray/
+Проект: src/CSL.Vpn.WindowsTray/
 
-The tray:
-- displays agent status and assigned address;
-- prompts for the shared network password when agent waits for enrollment;
-- sends password to service over a named pipe;
-- exposes a manual update-check action;
-- displays update status;
-- provides an Exit action for the tray process only.
+Приложение в трее:
+- отображает состояние агента и выделенный адрес;
+- запрашивает общий пароль сети, когда агент ожидает регистрации;
+- передаёт пароль службе через именованный канал;
+- предоставляет ручную проверку обновлений;
+- отображает состояние обновления;
+- имеет команду «Выход», которая завершает только процесс приложения в трее.
 
-Exiting the tray must not be treated as stopping or uninstalling the agent service.
+Выход из приложения в трее не должен останавливать или удалять службу агента.
 
-## 11. Windows installer and SoftEther payload
+## 11. Установщик Windows и компоненты SoftEther
 
-Main packaging files:
+Основные файлы упаковки:
 - packaging/Build-Bundle.ps1;
 - packaging/CSL-VPN.iss;
-- packaging/Install-CslVpn.ps1 (staged into installer);
-- packaging/Uninstall-CslVpn.ps1 (staged into installer).
+- packaging/Install-CslVpn.ps1 (добавляется в установщик на этапе подготовки);
+- packaging/Uninstall-CslVpn.ps1 (добавляется в установщик на этапе подготовки).
 
-Bundle build:
-1. publishes service for win-x64, self-contained, single-file;
-2. publishes tray for win-x64, self-contained, single-file;
-3. downloads pinned SoftEther VPN Client 4.44 Build 9807 package;
-4. validates expected package size and SHA-256;
-5. validates Authenticode signature;
-6. extracts actual SoftEther payload from installer resources;
-7. stages files and third-party notices/license;
-8. compiles Inno Setup installer;
-9. generates SHA-256 checksum file.
+Сборка пакета:
+1. публикует службу для win-x64 как self-contained single-file;
+2. публикует приложение в трее для win-x64 как self-contained single-file;
+3. скачивает закреплённый пакет SoftEther VPN Client 4.44 Build 9807;
+4. проверяет ожидаемый размер пакета и SHA-256;
+5. проверяет цифровую подпись Authenticode;
+6. извлекает фактические компоненты SoftEther из ресурсов установщика;
+7. подготавливает файлы и уведомления/лицензии сторонних компонентов;
+8. компилирует установщик Inno Setup;
+9. создаёт файл контрольных сумм SHA-256.
 
-Build requirements on Windows:
+Требования для сборки в Windows:
 - .NET 10 SDK;
 - 7-Zip;
-- Inno Setup compiler (ISCC);
+- компилятор Inno Setup (ISCC);
 - PowerShell;
-- network access to official SoftEther/GitHub download endpoints.
+- доступ к официальным источникам загрузки SoftEther/GitHub.
 
-Typical command (set intended version explicitly):
+Типовая команда (версию следует указывать явно):
 
 ~~~powershell
 ./packaging/Build-Bundle.ps1 -Version 1.0.2
 ~~~
 
-Typical output:
+Типичные выходные файлы:
 - packaging/out/CSL-VPN-Setup-<version>.exe;
 - packaging/out/SHA256SUMS.txt.
 
-Installer:
-- requires administrator privileges;
-- supports 64-bit Windows 10 build 17763+ and Windows 11 / supported Windows Server versions;
-- installs agent and tray;
-- registers service and startup behaviour through the PowerShell helper;
-- includes a checked post-install “Launch CSL VPN” option (silent installs skip interactive launch);
-- preserves bundled SoftEther directory across upgrades/uninstall according to Inno Setup file flags;
-- leaves the shared SoftEther client service running during preparation because other VPN software may use it.
+Установщик:
+- требует права администратора;
+- поддерживает 64-разрядные Windows 10 начиная со сборки 17763, Windows 11 и поддерживаемые версии Windows Server;
+- устанавливает агент и приложение в трее;
+- регистрирует службу и настройки автозапуска через PowerShell-помощник;
+- содержит отмеченный по умолчанию флажок «Запустить CSL VPN» после установки (при тихой установке интерактивный запуск пропускается);
+- в соответствии с флагами Inno Setup сохраняет каталог встроенного SoftEther при обновлении/удалении;
+- оставляет общую службу SoftEther Client запущенной во время подготовки, поскольку её может использовать другое VPN-ПО.
 
-Do not modify uninstall/upgrade behaviour without checking how service, tray, SoftEther client, ProgramData identity, and shared SoftEther installation interact.
+Не меняйте поведение обновления или удаления, не проверив взаимодействие службы, приложения в трее, клиента SoftEther, идентификатора в ProgramData и общей установки SoftEther.
 
-## 12. Server deployment
+## 12. Развёртывание сервера
 
-### Compose layout
+### Структура Compose
 
-File: deploy/compose.yaml
+Файл: deploy/compose.yaml
 
-Services:
-- db: PostgreSQL 17 Alpine, persistent named volume postgres_data;
-- api: ASP.NET Core control plane built from repository Dockerfile.
+Службы:
+- db: PostgreSQL 17 Alpine, постоянный именованный том postgres_data;
+- api: уровень управления ASP.NET Core, собираемый из Dockerfile репозитория.
 
-API container:
-- listens internally on port 8080;
-- publishes HTTP API on API_BIND_ADDRESS:API_PORT (deployment default: 10.254.100.252:8088);
-- publishes RADIUS UDP on host loopback (default: 127.0.0.1:1812);
-- connects to PostgreSQL using environment variables;
-- receives admin key, RADIUS secret, optional SoftEther settings, trusted proxy IP, and updater paths through environment configuration;
-- runs with no-new-privileges and all Linux capabilities dropped.
+Контейнер API:
+- внутри контейнера слушает порт 8080;
+- публикует HTTP API на API_BIND_ADDRESS:API_PORT (значения по умолчанию в текущем развёртывании: 10.254.100.252:8088);
+- публикует UDP RADIUS на loopback хоста (по умолчанию: 127.0.0.1:1812);
+- подключается к PostgreSQL через переменные окружения;
+- получает через конфигурацию окружения ключ администратора, секрет RADIUS, необязательные параметры SoftEther, IP доверенного прокси и пути механизма обновления;
+- работает с no-new-privileges и без Linux capabilities.
 
-Persistent PostgreSQL data is in the named volume. SQL files mounted into /docker-entrypoint-initdb.d execute only when PostgreSQL initializes an empty data directory. They do not update an existing database. New schema changes require a new migration embedded in the API and applied by MigrationRunner.
+Постоянные данные PostgreSQL находятся в именованном томе. SQL-файлы, подключённые в /docker-entrypoint-initdb.d, выполняются только при первоначальной инициализации пустого каталога данных PostgreSQL. Они не обновляют уже существующую базу. Для изменений схемы требуется новая миграция, встроенная в API и применяемая MigrationRunner.
 
-### Environment file
+### Файл окружения
 
-Production secrets and deployment-specific values belong in deploy/.env. This file must not be committed.
+Секреты production и параметры конкретного развёртывания должны находиться в deploy/.env. Этот файл нельзя добавлять в систему контроля версий.
 
-Variables used by Compose include:
+Переменные, используемые Compose:
 - POSTGRES_DB;
 - POSTGRES_USER;
 - POSTGRES_PASSWORD;
@@ -442,129 +442,129 @@ Variables used by Compose include:
 - SOFTETHER_ADMIN_PASSWORD;
 - TRUSTED_PROXY_IP.
 
-Check current compose.yaml and any .env.example for exact required/default values. Never request or print production .env contents in chat.
+Точные обязательные значения и значения по умолчанию проверяйте в текущем compose.yaml и .env.example. Никогда не запрашивайте и не выводите содержимое production .env в чате.
 
-### Common server commands
+### Типовые команды на сервере
 
-Run from repository root:
+Выполнять из корня репозитория:
 
 ~~~bash
-# Validate Compose syntax without changing containers
+# Проверить синтаксис Compose, не изменяя контейнеры
 docker compose --env-file deploy/.env -f deploy/compose.yaml config -q
 
-# Show services
+# Показать службы
 docker compose --env-file deploy/.env -f deploy/compose.yaml config --services
 
-# Show status
+# Показать состояние
 docker compose --env-file deploy/.env -f deploy/compose.yaml ps
 
-# Follow API logs
+# Следить за журналом API
 docker compose --env-file deploy/.env -f deploy/compose.yaml logs --tail=100 -f api
 
-# Check API readiness
+# Проверить готовность API
 curl --noproxy '*' -fsS http://10.254.100.252:8088/health/ready
 
-# Build only API from the current checkout
+# Собрать только API из текущей рабочей копии
 docker compose --env-file deploy/.env -f deploy/compose.yaml build api
 
-# Recreate only API; do not restart PostgreSQL
+# Пересоздать только API; PostgreSQL не перезапускать
 docker compose --env-file deploy/.env -f deploy/compose.yaml up -d --no-deps --force-recreate --no-build api
 ~~~
 
-**Critical deployment rule:** understand which source tree a Compose build uses. The normal repository Compose file builds from its configured local context. The production GitHub updater downloads a tagged release archive into a separate release directory and builds from that archive. Running the updater does not deploy uncommitted changes in /opt/csl-vpn.
+**Критически важное правило развёртывания:** всегда выясняйте, из какого дерева исходного кода выполняется сборка Compose. Обычный Compose-файл репозитория собирает проект из настроенного локального контекста. Production-обновлятор GitHub скачивает архив с тегом релиза в отдельный каталог и собирает образ из этого архива. Запуск обновлятора не развёртывает незакоммиченные изменения из /opt/csl-vpn.
 
-For a narrow local API change, build from the intended checkout and recreate only api. Never use docker compose down -v, delete the PostgreSQL volume, or rebuild the database container as a routine API deployment step.
+Для небольшого локального изменения API собирайте образ из нужной рабочей копии и пересоздавайте только api. Никогда не используйте docker compose down -v, не удаляйте том PostgreSQL и не пересобирайте контейнер базы как обычный этап обновления API.
 
-### Known deployment layout (environment-specific)
+### Известная структура развёртывания (зависит от окружения)
 
-The production host has been observed with:
-- checkout: /opt/csl-vpn;
-- Compose file: /opt/csl-vpn/deploy/compose.yaml;
-- env file: /opt/csl-vpn/deploy/.env;
-- API container: deploy-api-1;
-- database container: deploy-db-1;
-- API LAN endpoint: http://10.254.100.252:8088;
-- public service hostname: v.csl.by.
+На production-сервере ранее наблюдалась следующая конфигурация:
+- рабочая копия: /opt/csl-vpn;
+- Compose-файл: /opt/csl-vpn/deploy/compose.yaml;
+- файл окружения: /opt/csl-vpn/deploy/.env;
+- контейнер API: deploy-api-1;
+- контейнер базы данных: deploy-db-1;
+- LAN-адрес API: http://10.254.100.252:8088;
+- публичное имя сервиса: v.csl.by.
 
-These are deployment facts, not universal defaults. Confirm the current host/configuration before using them. Never put actual secret values in this document.
+Это сведения о конкретном развёртывании, а не универсальные значения по умолчанию. Перед использованием проверьте текущий сервер и конфигурацию. Никогда не помещайте реальные секреты в этот документ.
 
-## 13. Database and migration discipline
+## 13. База данных и правила работы с миграциями
 
-Schema migrations are under db/migrations/, embedded in the control-plane assembly and applied by MigrationRunner at API startup.
+Миграции схемы находятся в db/migrations/, встраиваются в сборку уровня управления и применяются при запуске API через MigrationRunner.
 
-Rules:
-- 0001_initial.sql creates the initial schema and address pool.
-- 0002_exclude_gateway.sql removes 10.255.0.1 from the client pool.
-- Initial Docker entrypoint SQL files execute only when PostgreSQL initializes an empty data directory. They are not a migration mechanism for an existing database.
-- Never edit a migration that has already been applied to a real environment. Add a new ordered migration.
-- Make migrations safe for the deployed state and compatible with repeated API starts.
-- Review migration ordering and startup behaviour before publishing a release.
-- Never casually drop tables, truncate device records, recreate the named volume, or use a database restore as an API rollback.
-- Server updater rollback is API-image rollback; PostgreSQL is intentionally left untouched.
+Правила:
+- 0001_initial.sql создаёт начальную схему и пул адресов.
+- 0002_exclude_gateway.sql удаляет 10.255.0.1 из клиентского пула.
+- SQL-файлы начальной инициализации Docker выполняются только при создании пустого каталога данных PostgreSQL. Они не являются механизмом миграции существующей базы.
+- Никогда не редактируйте миграцию, уже применённую в реальном окружении. Добавляйте новую миграцию со следующим порядковым номером.
+- Миграции должны быть безопасны для текущего состояния production и совместимы с повторными запусками API.
+- Перед публикацией релиза проверяйте порядок миграций и поведение при старте.
+- Не удаляйте таблицы, не очищайте записи устройств, не пересоздавайте именованный том и не используйте восстановление базы как обычный способ отката API.
+- Откат обновлятора сервера — это откат образа API; PostgreSQL намеренно остаётся нетронутым.
 
-Initial schema concepts:
-- devices: identity, display name, enrollment, last seen, revocation;
-- device_credentials: hashed per-device credentials;
-- address_pool: unique reserved IPv4 addresses;
-- sessions: session leases and heartbeat timestamps, one active session per device;
-- enrollment_codes: one-time enrollment code support in initial schema;
-- network_settings: shared network password verifier;
-- later migrations add further columns/tables, including policy-readiness metadata.
+Основные сущности начальной схемы:
+- devices: идентификатор, отображаемое имя, регистрация, последняя активность, отзыв;
+- device_credentials: хешированные учётные данные отдельных устройств;
+- address_pool: уникальные зарезервированные IPv4-адреса;
+- sessions: аренда сессий и временные метки heartbeat, не более одной активной сессии на устройство;
+- enrollment_codes: поддержка одноразовых кодов регистрации в начальной схеме;
+- network_settings: верификатор общего пароля сети;
+- последующие миграции добавляют дополнительные столбцы и таблицы, включая метаданные готовности политик.
 
-Inspect the full current migration list before writing schema documentation or changing data access code.
+Перед документированием схемы или изменением кода доступа к данным изучите полный актуальный список миграций.
 
-## 14. Automatic updates
+## 14. Автоматические обновления
 
-See docs/github-updates.md.
+См. docs/github-updates.md.
 
-### Windows client
+### Клиент Windows
 
-- Agent checks stable GitHub Releases, normally no more often than once every seven days.
-- It polls its persisted schedule and supports a manual tray command over protected local pipe CSL.Vpn.Updates.
-- It downloads the installer and checksum manifest from the release.
-- It verifies SHA-256 before launching installer silently as LocalSystem.
-- It writes status under ProgramData for the tray to display.
-- Failed downloads or checksum verification must not modify the installed client.
-- Device identity under ProgramData must survive client upgrade.
+- Агент проверяет стабильные GitHub Releases, обычно не чаще одного раза в семь дней.
+- Он отслеживает сохранённое расписание и поддерживает ручной запуск проверки из трея через защищённый локальный канал CSL.Vpn.Updates.
+- Скачивает установщик и манифест контрольных сумм из релиза.
+- Проверяет SHA-256 до запуска установщика в тихом режиме от имени LocalSystem.
+- Записывает состояние обновления в ProgramData, откуда его читает приложение в трее.
+- Неудачная загрузка или ошибка проверки контрольной суммы не должны изменять установленный клиент.
+- Идентификатор устройства в ProgramData должен сохраняться при обновлении клиента.
 
-### Server
+### Сервер
 
-Scripts:
+Скрипты:
 - deploy/install-updater.sh
 - deploy/update-server.sh
 
-The updater uses stable GitHub Releases, not arbitrary branch heads or CI artifacts. It:
-1. checks latest stable release tag;
-2. refuses invalid tags and prevents version downgrades;
-3. downloads that release's source archive;
-4. validates required deployment files;
-5. creates a PostgreSQL custom-format backup before deployment;
-6. builds a versioned API image from release source;
-7. recreates only the API container;
-8. waits for /health/ready;
-9. rolls back to previous API image if deployment/readiness fails;
-10. leaves PostgreSQL untouched during API rollback;
-11. updates host updater/systemd units after successful deployment.
+Обновлятор использует стабильные GitHub Releases, а не произвольные ветки или артефакты CI. Он:
+1. определяет последний стабильный тег релиза;
+2. отклоняет некорректные теги и не допускает понижения версии;
+3. скачивает архив исходного кода этого релиза;
+4. проверяет наличие обязательных файлов развёртывания;
+5. создаёт резервную копию PostgreSQL в формате custom до обновления;
+6. собирает версионированный образ API из исходного кода релиза;
+7. пересоздаёт только контейнер API;
+8. ожидает успешного ответа /health/ready;
+9. при неудачном развёртывании или проверке готовности возвращает предыдущий образ API;
+10. не затрагивает PostgreSQL при откате API;
+11. после успешного обновления обновляет файлы обновлятора и systemd-службы на хосте.
 
-The host updater is triggered by a weekly systemd timer and an authenticated admin UI request file. The API container receives only a narrow bind mount for updater request/status files; it must not receive the Docker socket or arbitrary host command execution access.
+Обновлятор хоста запускается еженедельным systemd-таймером и файлом запроса, созданным аутентифицированным запросом из административного интерфейса. Контейнер API получает только ограниченное bind-монтирование каталогов запросов/состояния обновления; ему нельзя предоставлять Docker socket или произвольное выполнение команд на хосте.
 
-Do not run the release updater to deploy uncommitted source edits. Publish a reviewed stable release, or explicitly build from the desired checkout using the local Compose context.
+Не запускайте обновлятор релизов для развёртывания незакоммиченных изменений исходного кода. Опубликуйте проверенный стабильный релиз либо явно соберите нужную рабочую копию через локальный контекст Compose.
 
-## 15. Build, tests, and CI
+## 15. Сборка, тесты и CI
 
-Main projects:
+Основные проекты:
 - src/CSL.Vpn.Shared/
 - src/CSL.Vpn.ControlPlane/
 - src/CSL.Vpn.WindowsService/
 - src/CSL.Vpn.WindowsTray/
 
-Test projects:
+Проекты тестов:
 - tests/CSL.Vpn.Shared.Tests/
 - tests/CSL.Vpn.ControlPlane.Tests/
 - tests/CSL.Vpn.WindowsService.Tests/
 - tests/CSL.Vpn.IntegrationTests/
 
-### Local .NET commands
+### Локальные команды .NET
 
 ~~~powershell
 dotnet test tests/CSL.Vpn.Shared.Tests/CSL.Vpn.Shared.Tests.csproj --configuration Release
@@ -575,93 +575,93 @@ dotnet build src/CSL.Vpn.WindowsService/CSL.Vpn.WindowsService.csproj --configur
 dotnet build src/CSL.Vpn.WindowsTray/CSL.Vpn.WindowsTray.csproj --configuration Release
 ~~~
 
-Integration tests require PostgreSQL and CSLVPN_TEST_DB. Example used by CI:
+Для интеграционных тестов требуются PostgreSQL и переменная CSLVPN_TEST_DB. Пример, используемый в CI:
 
 ~~~text
 Host=localhost;Port=5432;Database=cslvpn_test;Username=postgres;Password=postgres;Timeout=5;Command Timeout=15
 ~~~
 
-CI workflow: .github/workflows/ci.yml. It runs shared, control-plane, and Windows service tests; builds API/service/tray; builds the complete Windows installer; checks installer size and SHA-256 manifest; validates updater shell syntax; and runs API integration tests against PostgreSQL.
+Workflow CI: .github/workflows/ci.yml. Он запускает тесты Shared, Control Plane и Windows Service; собирает API, службу и приложение в трее; собирает полный установщик Windows; проверяет размер установщика и манифест SHA-256; проверяет синтаксис shell-скриптов обновлятора; запускает интеграционные тесты API с PostgreSQL.
 
-A successful CI run proves only what its jobs exercise. It does not prove a real SoftEther session or end-to-end Ethernet traffic.
+Успешный CI подтверждает только те сценарии, которые реально выполняются в его заданиях. Он не доказывает, что реальное соединение SoftEther или сквозная передача Ethernet-трафика работают.
 
-## 16. Required end-to-end validation
+## 16. Обязательная сквозная проверка
 
-Before claiming production readiness, validate on clean Windows VMs and the real server:
+Прежде чем заявлять о готовности production, проверьте систему на чистых виртуальных машинах Windows и реальном сервере:
 
-1. Fresh install on supported 64-bit Windows.
-2. Installer elevation and service creation.
-3. Post-install launch checkbox behaviour.
-4. Tray starts in the logged-in user session.
-5. Service starts before user logon and continues after tray exits.
-6. First-run network-password prompt and successful enrollment.
-7. Unique device GUID, display name, and VPN address.
-8. Device identity survives reboot, normal upgrade, and repair/reinstall.
-9. Heartbeat recovers after temporary API/network outage.
-10. SoftEther service/account/adapter setup and reconnection.
-11. Correct VPN IP and /22 mask.
-12. No default gateway or unwanted default route on VPN adapter.
-13. Two or more clients exchange intended L2 traffic.
-14. TCP/UDP behaviour tested on networks where one transport is blocked.
-15. Device revocation disconnects or prevents VPN authentication as intended.
-16. Inactive-device expiry releases old address and permits password-authorized re-enrollment.
-17. Admin UI login, CSRF-protected operations, rename, revoke, RDP download, and logs.
-18. Server API update succeeds with a database backup.
-19. Failed server API update restores previous API image without altering PostgreSQL.
-20. Windows update verifies checksum and preserves identity.
+1. Чистая установка на поддерживаемую 64-разрядную Windows.
+2. Запрос повышения прав установщиком и создание службы.
+3. Поведение флажка запуска приложения после установки.
+4. Запуск приложения в трее в пользовательском сеансе.
+5. Запуск службы до входа пользователя и продолжение работы после закрытия приложения в трее.
+6. Запрос пароля сети при первом запуске и успешная регистрация.
+7. Уникальность GUID устройства, отображаемого имени и VPN-адреса.
+8. Сохранение идентификатора устройства после перезагрузки, обычного обновления и восстановления/переустановки.
+9. Восстановление heartbeat после временного сбоя API или сети.
+10. Настройка службы/аккаунта/адаптера SoftEther и повторное подключение.
+11. Правильный VPN-IP и маска /22.
+12. Отсутствие шлюза по умолчанию и нежелательных маршрутов через VPN-адаптер.
+13. Обмен предусмотренным L2-трафиком между двумя или более клиентами.
+14. Проверка TCP/UDP в сетях, где один из транспортов заблокирован.
+15. Отзыв устройства приводит к отключению или блокирует VPN-аутентификацию в соответствии с требованиями.
+16. Истечение срока неактивного устройства освобождает старый адрес и позволяет повторную регистрацию по паролю.
+17. Вход в административный интерфейс, операции с CSRF-защитой, переименование, отзыв, скачивание RDP-файла и просмотр журналов.
+18. Обновление API сервера проходит с созданием резервной копии базы.
+19. Неудачное обновление API сервера возвращает предыдущий образ, не изменяя PostgreSQL.
+20. Обновление Windows проверяет контрольную сумму и сохраняет идентификатор устройства.
 
-The installer may not be signed with the organization's production code-signing certificate. Check the latest release/build before making claims about publisher trust or SmartScreen reputation.
+Установщик может быть не подписан производственным сертификатом организации для подписи кода. Перед заявлениями о доверии к издателю или репутации SmartScreen проверяйте актуальный релиз и сборку.
 
-## 17. Security requirements
+## 17. Требования безопасности
 
-Mandatory review points for any change:
+Обязательные пункты проверки при любом изменении:
 
-- Never commit secrets, production environment files, private keys, passwords, bearer credentials, RADIUS shared secrets, admin API keys, or device identity exports.
-- Never log raw enrollment passwords, device credentials, admin keys, RADIUS passwords, or secret-bearing request bodies.
-- Store only password verifiers/hashes on the server; use constant-time comparisons for secret verification.
-- Keep per-device credentials unique and revocable.
-- Keep RADIUS listener loopback/private-only. Never expose UDP/1812 to public Internet.
-- Keep Docker socket access away from API container.
-- Preserve API container capability restrictions.
-- Keep admin UI CSRF protection, HMAC cookie validation, rate limiting, and security headers.
-- Trust forwarded headers only from explicitly configured proxy peer.
-- Escape HTML output in server-rendered UI.
-- Do not put credentials in process command-line arguments; use stdin or protected IPC where appropriate.
-- Protect Windows ProgramData identity material with restrictive ACLs.
-- Verify third-party binaries by pinned hash and Authenticode signature.
-- Verify downloaded client installers against release checksum before execution.
-- Preserve fail-closed behaviour when SoftEther IP-binding policy is enabled but not synchronized.
-- Treat administrator revocation as distinct from inactivity expiry.
-- Do not claim a control-plane heartbeat proves data-plane connectivity.
+- Никогда не добавляйте в Git секреты, production-файлы окружения, закрытые ключи, пароли, bearer-учётные данные, общие секреты RADIUS, ключи административного API или экспортированные идентификаторы устройств.
+- Никогда не записывайте в журналы исходные пароли регистрации, учётные данные устройств, ключи администратора, пароли RADIUS или тела запросов, содержащие секреты.
+- На сервере храните только верификаторы/хеши паролей; при проверке секретов используйте сравнение с постоянным временем выполнения.
+- Сохраняйте уникальность и возможность отзыва индивидуальных учётных данных устройств.
+- Оставляйте RADIUS доступным только на loopback/частном интерфейсе. Никогда не открывайте UDP/1812 в публичный Интернет.
+- Не предоставляйте контейнеру API доступ к Docker socket.
+- Сохраняйте ограничения Linux capabilities контейнера API.
+- Сохраняйте CSRF-защиту административного интерфейса, проверку HMAC cookie, ограничение частоты запросов и защитные HTTP-заголовки.
+- Доверяйте forwarded-заголовкам только от явно настроенного доверенного прокси.
+- Экранируйте HTML-вывод серверного интерфейса.
+- Не передавайте учётные данные в аргументах командной строки процессов; используйте стандартный ввод или защищённый IPC, если это применимо.
+- Защищайте данные идентификатора в Windows ProgramData ограничительными ACL.
+- Проверяйте сторонние бинарные файлы по закреплённой контрольной сумме и цифровой подписи Authenticode.
+- Проверяйте скачанные установщики клиента по контрольной сумме релиза до запуска.
+- Сохраняйте fail-closed-поведение, когда политика привязки IP SoftEther включена, но ещё не синхронизирована.
+- Различайте административный отзыв и истечение срока неактивности.
+- Не утверждайте, что heartbeat уровня управления доказывает связность уровня передачи данных.
 
-Potential security areas for future review (verify against current code before changing):
-- Whether administrative revocation actively disconnects already-established SoftEther sessions, not merely denying subsequent authentication/heartbeats.
-- Whether every SoftEther ACL reconciliation comparison checks all security-relevant rule fields.
-- Whether policy changes invalidate readiness before any interval in which a stale ACL could be used.
-- Whether RADIUS source restrictions, packet validation, shared-secret handling, and rate limits are adequate for deployment threat model.
-- Whether installer upgrade/uninstall semantics preserve only intended state and do not leave credentials or stale services behind.
+Потенциальные направления дальнейшего аудита безопасности (перед изменениями проверяйте текущий код):
+- Отключает ли административный отзыв уже установленные сессии SoftEther, а не только запрещает последующую аутентификацию/heartbeat.
+- Проверяет ли каждое сравнение при синхронизации ACL SoftEther все поля правил, влияющие на безопасность.
+- Сбрасывает ли изменение политики признак готовности до возникновения любого интервала, в течение которого может применяться устаревший ACL.
+- Достаточны ли ограничения источников RADIUS, проверка пакетов, обработка общего секрета и ограничения частоты запросов для модели угроз развёртывания.
+- Сохраняют ли сценарии обновления/удаления установщика только нужное состояние и не оставляют ли учётные данные или устаревшие службы.
 
-## 18. Repository map
+## 18. Структура репозитория
 
 ~~~text
 .
-├── .github/workflows/              # CI and release automation
-├── db/migrations/                  # Ordered PostgreSQL migrations
+├── .github/workflows/              # CI и автоматизация релизов
+├── db/migrations/                  # Упорядоченные миграции PostgreSQL
 ├── deploy/
 │   ├── compose.yaml                # PostgreSQL + API
-│   ├── install-updater.sh          # Install host update units
-│   ├── update-server.sh            # Stable-release server updater
-│   └── csl-vpn-server-update.*     # systemd service/timer/path units
+│   ├── install-updater.sh          # Установка служб обновления на хосте
+│   ├── update-server.sh            # Обновлятор сервера из стабильного релиза
+│   └── csl-vpn-server-update.*     # systemd-службы/таймеры/path units
 ├── docs/
-│   └── github-updates.md           # Update architecture and release process
+│   └── github-updates.md           # Архитектура обновлений и процесс релизов
 ├── packaging/
-│   ├── Build-Bundle.ps1             # Build Windows bundle and verify SoftEther
-│   └── CSL-VPN.iss                 # Inno Setup installer
+│   ├── Build-Bundle.ps1             # Сборка пакета Windows и проверка SoftEther
+│   └── CSL-VPN.iss                 # Установщик Inno Setup
 ├── src/
-│   ├── CSL.Vpn.Shared/             # Shared contracts and common types
-│   ├── CSL.Vpn.ControlPlane/        # API, admin UI, RADIUS, policy
-│   ├── CSL.Vpn.WindowsService/     # LocalSystem agent and tunnel manager
-│   └── CSL.Vpn.WindowsTray/        # Interactive status/password/update UI
+│   ├── CSL.Vpn.Shared/             # Общие контракты и типы
+│   ├── CSL.Vpn.ControlPlane/       # API, интерфейс администратора, RADIUS, политики
+│   ├── CSL.Vpn.WindowsService/     # Агент LocalSystem и менеджер туннеля
+│   └── CSL.Vpn.WindowsTray/        # Интерактивный интерфейс состояния/пароля/обновлений
 └── tests/
     ├── CSL.Vpn.Shared.Tests/
     ├── CSL.Vpn.ControlPlane.Tests/
@@ -669,73 +669,73 @@ Potential security areas for future review (verify against current code before c
     └── CSL.Vpn.IntegrationTests/
 ~~~
 
-This is a conceptual map, not an exhaustive listing. Inspect the current repository tree for additional projects, migrations, scripts, and workflows.
+Это концептуальная карта, а не полный список. Проверяйте текущее дерево репозитория на наличие дополнительных проектов, миграций, скриптов и workflow.
 
-## 19. Working instructions for future AI assistants
+## 19. Инструкции для будущих ИИ-ассистентов
 
-### Before changing code
+### Перед изменением кода
 
-1. Read this guide and the relevant source files.
-2. Inspect current GitHub main, not an old chat summary or stale local checkout.
-3. Check recent commits and current CI state.
-4. Inspect the working tree before editing. Preserve all unrelated modifications, untracked files, and user work.
-5. Identify the smallest safe change and the tests that prove it.
-6. Check whether a change affects API contracts, migrations, installer payloads, release automation, or deployed configuration.
+1. Прочитайте это руководство и относящиеся к задаче исходные файлы.
+2. Изучите актуальную ветку GitHub main, а не старое резюме чата или устаревшую локальную копию.
+3. Проверьте последние коммиты и текущее состояние CI.
+4. Перед редактированием проверьте рабочее дерево. Сохраняйте все посторонние изменения, неотслеживаемые файлы и работу владельца проекта.
+5. Определите минимальное безопасное изменение и тесты, подтверждающие его корректность.
+6. Проверьте, влияет ли изменение на контракты API, миграции, содержимое установщика, автоматизацию релизов или конфигурацию развёртывания.
 
-### Git workflow preferences
+### Правила работы с Git
 
-- Work directly on main for repository changes.
-- Do not create feature/fix branches or pull requests unless the project owner explicitly changes this instruction.
-- Do not force-push or rewrite history.
-- Fetch current file/blob SHA immediately before using GitHub contents API to update an existing file.
-- Never overwrite a newer main version with content from an older checkout.
-- Keep commits narrowly scoped and use descriptive commit messages.
-- Do not commit generated installers, secrets, production configuration, logs, database backups, or build output.
+- Изменения репозитория выполняйте непосредственно в main.
+- Не создавайте feature/fix-ветки и pull request, если владелец проекта явно не изменит это правило.
+- Не выполняйте force-push и не переписывайте историю.
+- Перед обновлением существующего файла через GitHub Contents API получайте актуальный SHA файла непосредственно перед записью.
+- Никогда не перезаписывайте более новую версию main содержимым из старой рабочей копии.
+- Делайте небольшие тематические коммиты с понятными сообщениями.
+- Не добавляйте в Git сгенерированные установщики, секреты, production-конфигурацию, журналы, резервные копии базы и результаты сборки.
 
-### Server workflow preferences
+### Правила работы с сервером
 
-- Production checkout may contain uncommitted changes that are intentional. Never run git reset --hard, git clean -fd, broad stash/pop operations, or destructive checkout commands without explicit approval.
-- Do not assume production checkout and GitHub main are identical.
-- Before a Docker build, inspect Compose file and build context.
-- Prefer rebuilding/recreating only API for control-plane changes.
-- Do not restart or recreate PostgreSQL for an API-only deployment.
-- Never run docker compose down -v against production.
-- Do not run GitHub Release updater to deploy uncommitted local code; it downloads a release archive into a separate directory.
-- Verify readiness and inspect logs after deployment.
-- Test authentication with a cookie jar when diagnosing browser session behaviour; inspect cookie attributes without printing cookie values or secrets.
+- В production-рабочей копии могут быть намеренные незакоммиченные изменения. Никогда не выполняйте git reset --hard, git clean -fd, массовые операции stash/pop или разрушительные команды checkout без явного разрешения.
+- Не предполагайте, что production-копия и GitHub main совпадают.
+- Перед сборкой Docker изучите Compose-файл и контекст сборки.
+- Для изменений уровня управления предпочитайте пересборку/пересоздание только API.
+- Не перезапускайте и не пересоздавайте PostgreSQL при обновлении только API.
+- Никогда не выполняйте docker compose down -v в production.
+- Не запускайте обновлятор GitHub Release для развёртывания незакоммиченного локального кода: он скачивает архив релиза в отдельный каталог.
+- После развёртывания проверяйте readiness и изучайте журналы.
+- При диагностике входа проверяйте аутентификацию через cookie jar; изучайте атрибуты cookie, не выводя её значение или секреты.
 
-### Coding principles
+### Принципы разработки
 
-- Keep nullable reference types and warnings-as-errors intact.
-- Use cancellation tokens for asynchronous I/O.
-- Use parameterized SQL; never concatenate user-controlled values into SQL.
-- Keep device credential handling out of logs and command-line arguments.
-- Add tests for lifecycle edge cases: duplicate enrollments, concurrent heartbeats, duplicate names, IP allocation/release, expiry, revocation, and policy readiness.
-- Preserve no-default-gateway invariant in all tunnel code and tests.
-- Do not infer successful L2 connectivity from a successful API response.
-- Update this guide and focused docs when architecture, configuration, lifecycle, or deployment behaviour changes.
+- Сохраняйте nullable reference types и режим warnings-as-errors.
+- Используйте CancellationToken для асинхронных операций ввода-вывода.
+- Используйте параметризованные SQL-запросы; никогда не конкатенируйте пользовательские данные в SQL.
+- Не допускайте попадания учётных данных устройств в журналы и аргументы командной строки.
+- Добавляйте тесты для граничных сценариев жизненного цикла: повторные регистрации, параллельные heartbeat, совпадающие имена, выделение/освобождение IP, истечение срока, отзыв и готовность политик.
+- Сохраняйте требование отсутствия шлюза по умолчанию во всём коде туннеля и тестах.
+- Не делайте вывод об успешной L2-связности на основании успешного ответа API.
+- Обновляйте это руководство и профильную документацию при изменении архитектуры, конфигурации, жизненного цикла или развёртывания.
 
-### Reporting work
+### Отчёт о выполненной работе
 
-When handing work back, state:
-- exact files changed;
-- behaviour changed and why;
-- tests/builds run and actual results;
-- whether changes were committed to main;
-- whether production was deployed;
-- what was verified live and what remains unverified.
+При передаче результата указывайте:
+- точные изменённые файлы;
+- что изменилось в поведении и почему;
+- какие тесты/сборки запускались и каковы фактические результаты;
+- были ли изменения закоммичены в main;
+- выполнялось ли развёртывание в production;
+- что проверено непосредственно в работающей системе и что ещё не проверено.
 
-Never claim a test, deployment, release, or live VPN validation succeeded unless it actually ran and the result was observed.
+Никогда не заявляйте об успешном тесте, развёртывании, релизе или проверке работающей VPN, если это действительно не запускалось и результат не был получен.
 
-## 20. Source-of-truth hierarchy
+## 20. Иерархия источников истины
 
-If sources disagree, use this order:
+Если источники противоречат друг другу, используйте следующий приоритет:
 
-1. Current code and automated tests on GitHub main.
-2. Current ordered database migrations and release/deployment scripts.
-3. Current checked-in configuration and documentation.
-4. Current production configuration and observed runtime state (for deployment-specific facts).
-5. This guide.
-6. Old chat transcripts, memory summaries, or assumptions.
+1. Текущий код и автоматические тесты в GitHub main.
+2. Актуальные упорядоченные миграции базы данных и скрипты релизов/развёртывания.
+3. Текущая конфигурация и документация в репозитории.
+4. Текущая production-конфигурация и наблюдаемое состояние работающей системы (для сведений, зависящих от конкретного развёртывания).
+5. Это руководство.
+6. Старые переписки, резюме памяти или предположения.
 
-This guide is intentionally detailed, but it can become stale. When changing a feature, verify the implementation before relying on any statement here.
+Это руководство намеренно подробное, но со временем оно может устареть. Перед изменением функции проверяйте её реализацию, а не полагайтесь только на текст документа.
