@@ -18,6 +18,9 @@
     <ProjectReference Include="../CSL.Vpn.Shared/CSL.Vpn.Shared.csproj" />
   </ItemGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="CSL.Vpn.WindowsService.Tests" />
+  </ItemGroup>
+  <ItemGroup>
     <None Update="appsettings.json">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>

@@ -95,6 +95,18 @@ if ($existingSoftEther) {
     $existingSoftEther = Get-CimInstance Win32_Service -Filter "Name='SEVPNCLIENT'" -ErrorAction SilentlyContinue
     if (-not $existingSoftEther) { throw "SoftEther installation failed (exit $($softEtherInstall.ExitCode)); SEVPNCLIENT was not registered." }
 }
+# The virtual network adapter is created by the Neo6 kernel driver shipped with
+# the SoftEther VPN Client and installed by `vpnclient /install`. Report what the
+# installation actually provides, because a missing driver otherwise only shows
+# up later as "the adapter never appears".
+$nicDriver = Get-ChildItem -Path $softEtherDir -Filter 'neodrvr*.sys' -File -ErrorAction SilentlyContinue |
+    Select-Object -First 1
+if ($nicDriver) {
+    Write-Host "SoftEther client: $softEtherDir (adapter driver $($nicDriver.Name))"
+} else {
+    Write-Warning "SoftEther client: $softEtherDir has no neodrvr*.sys; the virtual adapter may fail to appear."
+}
+
 $softEtherService = Get-Service -Name 'SEVPNCLIENT' -ErrorAction Stop
 if ($softEtherService.Status -ne 'Running') { Start-Service -Name 'SEVPNCLIENT' }
 $deadline = (Get-Date).AddSeconds(30)
