@@ -23,9 +23,13 @@ $repo = Split-Path $PSScriptRoot -Parent
 $propsPath = Join-Path $repo 'Directory.Build.props'
 if (-not (Test-Path $propsPath)) { throw "Directory.Build.props not found at $propsPath" }
 
-$pattern = '(?m)^(\s*<(?:Version|AssemblyVersion|FileVersion|InformationalVersion)>)(\d+\.\d+\.\d+)(\.0)?(</(?:Version|AssemblyVersion|FileVersion|InformationalVersion)>)$'
+# Deliberately unanchored: Windows runners check the file out with CRLF, and a
+# `$` anchor would then reject every line.
+$pattern = '(?m)^(\s*<(?:Version|AssemblyVersion|FileVersion|InformationalVersion)>)(\d+\.\d+\.\d+)(\.0)?(</(?:Version|AssemblyVersion|FileVersion|InformationalVersion)>)'
 $matchesInFile = [regex]::Matches([IO.File]::ReadAllText($propsPath), $pattern)
-if ($matchesInFile.Count -eq 0) { throw "No version properties found in $propsPath" }
+if ($matchesInFile.Count -eq 0) {
+    throw "No version properties found in $propsPath. Expected <Version>, <AssemblyVersion>, <FileVersion> and <InformationalVersion> entries."
+}
 $current = $matchesInFile[0].Groups[2].Value
 
 # Every property must agree before we rewrite them; a partially bumped file is
@@ -56,6 +60,7 @@ if ($target -eq $current) {
     Write-Host "Would set version $current -> $target"
 } else {
     $text = [IO.File]::ReadAllText($propsPath)
+    Write-Host "Setting version $current -> $target"
     $text = [regex]::Replace($text, $pattern, {
             param($m)
             "$($m.Groups[1].Value)$target$($m.Groups[3].Value)$($m.Groups[4].Value)"
