@@ -66,7 +66,6 @@ jobs:
           name: CSL-VPN-Windows-Installer-CI
           path: |
             packaging/out/CSL-VPN-Setup-*-ci.exe
-            packaging/out/CSL-VPN-Client-*.zip
             packaging/out/SHA256SUMS.txt
           if-no-files-found: error
           retention-days: 30

@@ -390,9 +390,9 @@ SoftEtherIpBindingService может синхронизировать прави
 ./packaging/$11.0.5
 ~~~
 
-Типичные выходные файлы:
-- packaging/out/CSL-VPN-Setup-<version>.exe;
-- packaging/out/SHA256SUMS.txt.
+Выходные файлы (единственный дистрибутив — один exe):
+- packaging/out/CSL-VPN-Setup-<version>.exe — служба, трей и SoftEther VPN Client внутри;
+- packaging/out/SHA256SUMS.txt — контрольные суммы установщика и закреплённого пакета SoftEther.
 
 Установщик:
 - требует права администратора;
@@ -588,7 +588,7 @@ Host=localhost;Port=5432;Database=cslvpn_test;Username=postgres;Password=postgre
 
 Workflow CI: .github/workflows/ci.yml. Он запускает тесты Shared, Control Plane и Windows Service; собирает API, службу и приложение в трее; собирает полный установщик Windows; проверяет размер установщика и манифест SHA-256; проверяет синтаксис shell-скриптов обновлятора; запускает интеграционные тесты API с PostgreSQL.
 
-Workflow сборки клиента: .github/workflows/build-client.yml. Он собирает только Windows-клиент (служба, трей, SoftEther, установщик и клиентский архив), запускается по изменениям клиентского кода и вручную через Actions → Build Windows client → Run workflow.
+Workflow сборки клиента: .github/workflows/build-client.yml. Он собирает Windows-клиент целиком в один установщик (служба, трей и SoftEther внутри setup.exe), запускается по изменениям клиентского кода и вручную через Actions → Build Windows client → Run workflow.
 
 ### Версия продукта и подъём номера
 
@@ -603,7 +603,7 @@ Workflow сборки клиента: .github/workflows/build-client.yml. Он �
 Ручной запуск workflow сборки клиента принимает:
 - bump: none / patch / minor / major — на сколько поднять версию; при значении, отличном от none, workflow коммитит Directory.Build.props и README в main с сообщением «Bump product version to X [skip ci]» и собирает уже эту версию;
 - version — явная версия только для этой сборки, без коммита (взаимоисключимо с release);
-- release — после успешной сборки создать тег v<версия> и опубликовать GitHub Release с установщиком, клиентским архивом и SHA256SUMS.txt. Требует bump, отличный от none, и ветку main.
+- release — после успешной сборки создать тег v<версия> и опубликовать GitHub Release с установщиком и SHA256SUMS.txt. Требует bump, отличный от none, и ветку main.
 
 Тег, отправленный из workflow, не запускает другие workflow (GitHub подавляет запуски от GITHUB_TOKEN), поэтому публикация релиза выполняется в том же job. Workflow release-installer.yml остаётся для тегов, отправленных вручную, и для «починки»: Actions → Publish Windows installer release → Run workflow с параметром tag (например v1.0.5) соберёт и опубликует уже существующий тег, не перемещая его.
 
