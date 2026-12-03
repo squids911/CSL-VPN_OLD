@@ -49,7 +49,10 @@ internal static class WindowsExecutableSignature
             };
             Marshal.StructureToPtr(trustData, dataPtr, false);
 
-            var result = WinVerifyTrust(InvalidHandle, ref WinTrustActionGenericVerifyV2, dataPtr);
+            // A constant cannot be passed by ref; WinVerifyTrust wants a pointer
+            // to the action identifier.
+            var action = WinTrustActionGenericVerifyV2;
+            var result = WinVerifyTrust(InvalidHandle, ref action, dataPtr);
             try
             {
                 // Any non-zero result (including TRUST_E_NOSIGNATURE and
@@ -65,7 +68,7 @@ internal static class WindowsExecutableSignature
                 var closeData = Marshal.PtrToStructure<WinTrustData>(dataPtr);
                 closeData.dwStateAction = WinTrustStateActionClose;
                 Marshal.StructureToPtr(closeData, dataPtr, false);
-                WinVerifyTrust(InvalidHandle, ref WinTrustActionGenericVerifyV2, dataPtr);
+                WinVerifyTrust(InvalidHandle, ref action, dataPtr);
             }
 
             return ReadSubject(path);
