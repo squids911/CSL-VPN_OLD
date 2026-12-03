@@ -148,9 +148,12 @@ public static class EnrollmentEndpoints
             // unique violation (for example a credential hash collision or a new
             // index added later) is a server-side error and must not be reported
             // as a name conflict.
-            return exception.ConstraintName == DisplayNameConstraint
-                ? Error("display_name_in_use", StatusCodes.Status409Conflict)
-                : throw;
+            if (exception.ConstraintName == DisplayNameConstraint)
+            {
+                return Error("display_name_in_use", StatusCodes.Status409Conflict);
+            }
+
+            throw;
         }
     }
 
