@@ -6,10 +6,25 @@ name: Build Windows client
 on:
   workflow_dispatch:
     inputs:
+      bump:
+        description: 'Bump the version in Directory.Build.props before building'
+        required: true
+        default: 'none'
+        type: choice
+        options:
+          - none
+          - patch
+          - minor
+          - major
       version:
-        description: 'Version to stamp (defaults to Directory.Build.props)'
+        description: 'Explicit version to stamp (overrides bump; nothing is committed)'
         required: false
         type: string
+      release:
+        description: 'Tag the bumped version so the release workflow publishes it'
+        required: true
+        default: false
+        type: boolean
   push:
     branches: [main]
     paths:
@@ -29,7 +44,7 @@ on:
       - '.github/workflows/build-client.yml'
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   client:
@@ -49,14 +64,69 @@ jobs:
       - name: Resolve version
         id: version
         shell: pwsh
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_BUMP: ${{ inputs.bump }}
+          INPUT_RELEASE: ${{ inputs.release }}
+          EVENT_NAME: ${{ github.event_name }}
         run: |
-          $version = '${{ inputs.version }}'
-          if (-not $version) {
-            $version = ([xml](Get-Content Directory.Build.props -Raw)).Project.PropertyGroup.Version
-            $version = "$version-ci.${{ github.run_number }}"
+          try {
+          $bump = if ($env:INPUT_BUMP) { $env:INPUT_BUMP } else { 'none' }
+          $explicit = $env:INPUT_VERSION
+          $isPush = $env:EVENT_NAME -eq 'push'
+          $release = $env:INPUT_RELEASE -eq 'true'
+
+          if ($release -and $env:GITHUB_REF_NAME -ne 'main') {
+            throw 'Releases can only be published from main; rerun the workflow on main.'
           }
+          if ($explicit -and $release) {
+            throw 'Use either an explicit version or a release, not both: a release needs the bump commit.'
+          }
+          if ($release -and $bump -eq 'none') {
+            throw 'A release needs bump to be patch, minor or major.'
+          }
+
+          if ($isPush) {
+            # Automatic builds never change the repository: suffix the committed version.
+            $base = ([xml](Get-Content Directory.Build.props -Raw)).Project.PropertyGroup.Version
+            $version = "$base-ci.${{ github.run_number }}"
+            $commit = 'false'
+          } elseif ($explicit) {
+            $version = $explicit
+            $commit = 'false'
+          } else {
+            $version = ./packaging/Set-Version.ps1 -Bump $bump -DryRun | Select-String '^resolved=' | ForEach-Object { $_.Line -replace '^resolved=', '' }
+            $commit = if ($bump -eq 'none') { 'false' } else { 'true' }
+            if (-not $commit -and -not $release) {
+              # Unreleased builds keep the -ci suffix so their artifacts can never
+              # be mistaken for a published release.
+              $version = "$version-ci.${{ github.run_number }}"
+            }
+          }
+
+          if (-not $version) { throw 'Could not resolve a version.' }
           "version=$version" >> $env:GITHUB_OUTPUT
-          Write-Host "Building $version"
+          "commit=$commit" >> $env:GITHUB_OUTPUT
+          "tag=v$version" >> $env:GITHUB_OUTPUT
+          Write-Host "Building $version (commit=$commit)"
+          } catch {
+            $detail = ($_ | Out-String) -replace '\r?\n', ' | '
+            Write-Host "::error title=Version resolution failed::$detail"
+            throw
+          }
+
+      - name: Apply version bump
+        if: steps.version.outputs.commit == 'true'
+        shell: pwsh
+        run: |
+          ./packaging/Set-Version.ps1 -Version '${{ steps.version.outputs.version }}'
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add Directory.Build.props README.md
+          # [skip ci] keeps the bump commit from starting a second full build;
+          # the release workflow still runs because it reacts to the tag push.
+          git commit -m "Bump product version to ${{ steps.version.outputs.version }} [skip ci]"
+          git push origin HEAD:${env:GITHUB_REF_NAME}
 
       - name: Test client projects
         shell: pwsh
@@ -117,3 +187,12 @@ jobs:
             packaging/out/SHA256SUMS.txt
           if-no-files-found: error
           retention-days: 30
+
+      # Tagging after the artifacts are verified lets the existing release workflow
+      # do all publishing work; this job only decides the version number.
+      - name: Tag release
+        if: inputs.release && steps.version.outputs.commit == 'true'
+        shell: pwsh
+        run: |
+          git tag -a '${{ steps.version.outputs.tag }}' -m 'CSL VPN ${{ steps.version.outputs.version }}'
+          git push origin '${{ steps.version.outputs.tag }}'

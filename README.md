@@ -382,7 +382,7 @@ SoftEtherIpBindingService может синхронизировать прави
 - PowerShell;
 - доступ к официальным источникам загрузки SoftEther/GitHub.
 
-Типовая команда (версию следует указывать явно; актуальная версия — `1.0.4` из `Directory.Build.props`):
+Типовая команда (версию следует указывать явно; актуальная версия берётся из `Directory.Build.props`):
 
 ~~~powershell
 ./packaging/Build-Bundle.ps1            # версия берётся из Directory.Build.props
@@ -587,6 +587,25 @@ Host=localhost;Port=5432;Database=cslvpn_test;Username=postgres;Password=postgre
 ~~~
 
 Workflow CI: .github/workflows/ci.yml. Он запускает тесты Shared, Control Plane и Windows Service; собирает API, службу и приложение в трее; собирает полный установщик Windows; проверяет размер установщика и манифест SHA-256; проверяет синтаксис shell-скриптов обновлятора; запускает интеграционные тесты API с PostgreSQL.
+
+Workflow сборки клиента: .github/workflows/build-client.yml. Он собирает только Windows-клиент (служба, трей, SoftEther, установщик и клиентский архив), запускается по изменениям клиентского кода и вручную через Actions → Build Windows client → Run workflow.
+
+### Версия продукта и подъём номера
+
+Единственный источник версии — Directory.Build.props. Поднимайте её только через packaging/Set-Version.ps1: он меняет все четыре свойства версии сразу, проверяет, что они не разъехались, и обновляет примеры в README.
+
+~~~powershell
+./packaging/Set-Version.ps1 -Bump patch     # поднять патч-версию
+./packaging/Set-Version.ps1 -Version 2.0.0  # явная версия
+./packaging/Set-Version.ps1 -Bump minor -DryRun
+~~~
+
+Ручной запуск workflow сборки клиента принимает:
+- bump: none / patch / minor / major — на сколько поднять версию; при значении, отличном от none, workflow коммитит Directory.Build.props и README в main с сообщением «Bump product version to X [skip ci]» и собирает уже эту версию;
+- version — явная версия только для этой сборки, без коммита (взаимоисключимо с release);
+- release — создать тег v<версия> после успешной сборки; публикацию выполняет отдельный workflow release-installer.yml. Релиз из ветки, отличной от main, запрещён.
+
+Автоматические сборки по push не меняют репозиторий: к закоммиченной версии добавляется суффикс -ci.<номер запуска>.
 
 Успешный CI подтверждает только те сценарии, которые реально выполняются в его заданиях. Он не доказывает, что реальное соединение SoftEther или сквозная передача Ethernet-трафика работают.
 
