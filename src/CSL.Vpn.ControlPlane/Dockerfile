@@ -11,7 +11,7 @@ COPY src/CSL.Vpn.ControlPlane/ src/CSL.Vpn.ControlPlane/
 COPY db/migrations/ db/migrations/
 RUN dotnet publish src/CSL.Vpn.ControlPlane/CSL.Vpn.ControlPlane.csproj --configuration Release --output /out --no-restore
 
-FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS runtime
+FROM mcr.microsoft.com/dotnet/aspnet:11.0 AS runtime
 WORKDIR /app
 ENV ASPNETCORE_HTTP_PORTS=8080
 EXPOSE 8080
