@@ -387,7 +387,7 @@ SoftEtherIpBindingService может синхронизировать прави
 ~~~powershell
 ./packaging/Build-Bundle.ps1            # версия берётся из Directory.Build.props
 # или явно:
-./packaging/Build-Bundle.ps1 -Version 1.0.4
+./packaging/$11.0.5
 ~~~
 
 Типичные выходные файлы:
