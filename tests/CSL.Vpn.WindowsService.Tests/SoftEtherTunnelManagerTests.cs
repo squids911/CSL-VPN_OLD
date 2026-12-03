@@ -104,6 +104,37 @@ public sealed class SoftEtherTunnelManagerTests
     }
 
     [Fact]
+    public void Missing_adapter_error_names_the_driver_and_both_attempts()
+    {
+        var message = SoftEtherTunnelManager.BuildNicCreationError(
+            "CSLVPN",
+            @"C:\Program Files\CSL VPN\softether",
+            "Virtual Network Adapter Name   |VPN Client Adapter - Other",
+            new SoftEtherTunnelManager.CommandResult(0, "NicCreate command - Failed\r\nError occurred."),
+            new SoftEtherTunnelManager.CommandResult(0, "NicCreate command - Failed"));
+
+        Assert.Contains("neodrvr.sys", message);
+        Assert.Contains("attempt 1", message);
+        Assert.Contains("attempt 2", message);
+        Assert.Contains("NicCreate command - Failed", message);
+        Assert.DoesNotContain("\r", message);
+        Assert.DoesNotContain("\n", message);
+    }
+
+    [Fact]
+    public void Nic_list_parsing_matches_the_full_adapter_name_softether_prints()
+    {
+        // SoftEther lists adapters as "VPN Client Adapter - <name>".
+        const string nicList = """
+            Item                           |Value
+            -------------------------------+---------------------------------------
+            Virtual Network Adapter Name   |VPN Client Adapter - CSLVPN
+            """;
+        Assert.True(SoftEtherOutput.ListContains(nicList, "CSLVPN"));
+        Assert.False(SoftEtherOutput.ListContains(nicList, "CSL"));
+    }
+
+    [Fact]
     public void Tunnel_is_enabled_by_default_when_the_configuration_omits_it()
     {
         var configuration = new ConfigurationBuilder().Build();

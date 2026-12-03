@@ -95,6 +95,15 @@ if ($existingSoftEther) {
     $existingSoftEther = Get-CimInstance Win32_Service -Filter "Name='SEVPNCLIENT'" -ErrorAction SilentlyContinue
     if (-not $existingSoftEther) { throw "SoftEther installation failed (exit $($softEtherInstall.ExitCode)); SEVPNCLIENT was not registered." }
 }
+# The SoftEther virtual network adapter needs its kernel driver next to the
+# binaries. Without it vpncmd happily reports a created NIC that Windows never
+# materialises, which is indistinguishable from "no adapter appears".
+$nicDriver = Join-Path $softEtherDir 'neodrvr.sys'
+if (-not (Test-Path -LiteralPath $nicDriver)) {
+    throw "SoftEther virtual adapter driver is missing: $nicDriver. Reinstall the SoftEther VPN Client component."
+}
+Write-Host "SoftEther client: $softEtherDir (virtual adapter driver present)"
+
 $softEtherService = Get-Service -Name 'SEVPNCLIENT' -ErrorAction Stop
 if ($softEtherService.Status -ne 'Running') { Start-Service -Name 'SEVPNCLIENT' }
 $deadline = (Get-Date).AddSeconds(30)

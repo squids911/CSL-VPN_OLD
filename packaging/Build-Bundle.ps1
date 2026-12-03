@@ -184,6 +184,14 @@ foreach ($required in 'vpnclient_x64.exe', 'hamcore.se2', 'vpncmd_x64.exe') {
     }
 }
 
+# The virtual network adapter is created by this kernel driver. Shipping a payload
+# without it produces an installer where "no adapter appears" and nothing else
+# points at the real cause.
+if (-not (Test-Path (Join-Path $softEtherStage 'neodrvr.sys'))) {
+    throw 'The SoftEther DATAFILE payload is missing neodrvr.sys (virtual network adapter driver).'
+}
+Assert-X64PeExecutable (Join-Path $softEtherStage 'neodrvr.sys')
+
 # Fail the build here rather than shipping a broken executable inside a valid
 # looking installer. Both programs must be real 64-bit Windows PE binaries.
 Assert-X64PeExecutable (Join-Path $softEtherStage 'vpnclient_x64.exe')

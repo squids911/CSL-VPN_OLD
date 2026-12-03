@@ -22,6 +22,14 @@ public sealed class SoftEtherTunnelManager(
     private static readonly TimeSpan CommandTimeout = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan ConnectTimeout = TimeSpan.FromSeconds(45);
 
+    /// <summary>
+    /// Creating a virtual adapter is asynchronous on the driver side: vpncmd
+    /// returns before the Windows network interface shows up.
+    /// </summary>
+    private static readonly TimeSpan NicCreationTimeout = TimeSpan.FromSeconds(30);
+
+    private static readonly TimeSpan AdapterTimeout = TimeSpan.FromSeconds(30);
+
     private readonly SemaphoreSlim _gate = new(1, 1);
     private string? _appliedFingerprint;
 
@@ -178,14 +186,86 @@ public sealed class SoftEtherTunnelManager(
         var list = await RunVpnCmdAsync("NicList", cancellationToken);
         if (SoftEtherOutput.ListContains(list.Output, NicName))
         {
+            logger.LogDebug("SoftEther virtual network adapter {NicName} already exists.", NicName);
             return;
         }
 
+        // vpncmd exits 0 even when the command itself fails, so the exit code is
+        // not evidence that the adapter exists. Only NicList is.
         var create = await RunVpnCmdAsync($"NicCreate {NicName}", cancellationToken);
-        if (create.ExitCode != 0)
+        logger.LogInformation(
+            "NicCreate {NicName} exited with {ExitCode}: {Output}",
+            NicName,
+            create.ExitCode,
+            create.Output.Trim());
+
+        if (await WaitForNicAsync(cancellationToken))
         {
-            throw new InvalidOperationException($"NicCreate failed: {create.Output.Trim()}");
+            logger.LogInformation("Created SoftEther virtual network adapter {NicName}.", NicName);
+            return;
         }
+
+        // The SoftEther virtual NIC driver sometimes fails to attach on the first
+        // attempt after a fresh install. Bounce the client service and retry once
+        // before giving up.
+        logger.LogWarning(
+            "Virtual network adapter {NicName} was not created on the first attempt; restarting the SoftEther VPN Client service and retrying.",
+            NicName);
+        await RestartClientServiceAsync(cancellationToken);
+
+        var retry = await RunVpnCmdAsync($"NicCreate {NicName}", cancellationToken);
+        if (await WaitForNicAsync(cancellationToken))
+        {
+            logger.LogInformation("Created SoftEther virtual network adapter {NicName} after restarting the service.", NicName);
+            return;
+        }
+
+        throw new InvalidOperationException(
+            BuildNicCreationError(NicName, SoftEtherDir, list.Output, create, retry));
+    }
+
+    /// <summary>Builds an actionable failure message for a missing virtual adapter.</summary>
+    internal static string BuildNicCreationError(
+        string nicName, string softEtherDir, string nicList, CommandResult first, CommandResult second) =>
+        $"SoftEther did not create virtual network adapter '{nicName}'. " +
+        $"NicList before the attempt: {Flatten(nicList)}. " +
+        $"NicCreate attempt 1 (exit {first.ExitCode}): {Flatten(first.Output)}. " +
+        $"NicCreate attempt 2 (exit {second.ExitCode}): {Flatten(second.Output)}. " +
+        "The SoftEther virtual network adapter driver is probably missing or not loaded. " +
+        $"Check that {Path.Combine(softEtherDir, "neodrvr.sys")} exists and that the SoftEther VPN Client " +
+        "service can load it, then rerun the installer with administrator rights.";
+
+    private static string Flatten(string value) =>
+        string.Join(' ', value.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+
+    private async Task<bool> WaitForNicAsync(CancellationToken cancellationToken)
+    {
+        var deadline = DateTimeOffset.UtcNow + NicCreationTimeout;
+        while (DateTimeOffset.UtcNow < deadline)
+        {
+            var list = await RunVpnCmdAsync("NicList", cancellationToken);
+            if (SoftEtherOutput.ListContains(list.Output, NicName))
+            {
+                return true;
+            }
+
+            await Task.Delay(TimeSpan.FromSeconds(2), cancellationToken);
+        }
+
+        return false;
+    }
+
+    private async Task RestartClientServiceAsync(CancellationToken cancellationToken)
+    {
+        await RunAsync("sc.exe", "stop SEVPNCLIENT", cancellationToken);
+        var deadline = DateTimeOffset.UtcNow + TimeSpan.FromSeconds(30);
+        while (DateTimeOffset.UtcNow < deadline &&
+               (await RunAsync("sc.exe", "query SEVPNCLIENT", cancellationToken)).Output.Contains("RUNNING", StringComparison.OrdinalIgnoreCase))
+        {
+            await Task.Delay(TimeSpan.FromSeconds(1), cancellationToken);
+        }
+
+        await EnsureClientServiceAsync(cancellationToken);
     }
 
     private async Task EnsureAccountAsync(Guid deviceId, CancellationToken cancellationToken)
@@ -265,6 +345,38 @@ public sealed class SoftEtherTunnelManager(
         return TunnelLinkStatus.Disconnected;
     }
 
+    private async Task<string> WaitForWindowsAdapterAsync(CancellationToken cancellationToken)
+    {
+        var deadline = DateTimeOffset.UtcNow + AdapterTimeout;
+        while (DateTimeOffset.UtcNow < deadline)
+        {
+            var name = TryGetWindowsAdapterName();
+            if (name is not null)
+            {
+                return name;
+            }
+
+            await Task.Delay(TimeSpan.FromSeconds(2), cancellationToken);
+        }
+
+        throw new InvalidOperationException(
+            $"SoftEther created adapter '{NicName}', but Windows never exposed '{AdapterDisplayName}'. " +
+            "The virtual adapter driver is not attaching; reinstall the SoftEther VPN Client.");
+    }
+
+    private string? TryGetWindowsAdapterName()
+    {
+        foreach (var adapter in NetworkInterface.GetAllNetworkInterfaces())
+        {
+            if (string.Equals(adapter.Description, AdapterDisplayName, StringComparison.OrdinalIgnoreCase))
+            {
+                return adapter.Name;
+            }
+        }
+
+        return null;
+    }
+
     private string GetWindowsAdapterName()
     {
         foreach (var adapter in NetworkInterface.GetAllNetworkInterfaces())
@@ -280,7 +392,9 @@ public sealed class SoftEtherTunnelManager(
 
     private async Task ConfigureAddressAsync(string address, CancellationToken cancellationToken)
     {
-        var adapterName = GetWindowsAdapterName();
+        // The adapter appears in NetworkInterface a moment after SoftEther
+        // reports the session, so poll instead of failing on the first look.
+        var adapterName = await WaitForWindowsAdapterAsync(cancellationToken);
         var result = await RunAsync(
             "netsh.exe",
             BuildNetshArguments(adapterName, address, SubnetMask, Gateway),
