@@ -382,12 +382,12 @@ SoftEtherIpBindingService может синхронизировать прави
 - PowerShell;
 - доступ к официальным источникам загрузки SoftEther/GitHub.
 
-Типовая команда (версию следует указывать явно):
+Типовая команда (версию следует указывать явно; актуальная версия — `1.0.4` из `Directory.Build.props`):
 
 ~~~powershell
 ./packaging/Build-Bundle.ps1            # версия берётся из Directory.Build.props
 # или явно:
-./packaging/Build-Bundle.ps1 -Version 1.0.2
+./packaging/Build-Bundle.ps1 -Version 1.0.4
 ~~~
 
 Типичные выходные файлы:
