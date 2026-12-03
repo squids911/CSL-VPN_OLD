@@ -123,8 +123,10 @@ jobs:
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git add Directory.Build.props README.md
-          # [skip ci] keeps the bump commit from starting a second full build;
-          # the release workflow still runs because it reacts to the tag push.
+          # [skip ci] keeps the bump commit from starting a second full build.
+          # The tag pushed below cannot start a workflow at all: GitHub suppresses
+          # runs triggered by GITHUB_TOKEN, so publishing happens in the "Publish
+          # GitHub release" step of this job instead.
           git commit -m "Bump product version to ${{ steps.version.outputs.version }} [skip ci]"
           git push origin HEAD:${env:GITHUB_REF_NAME}
 
@@ -188,11 +190,26 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-      # Tagging after the artifacts are verified lets the existing release workflow
-      # do all publishing work; this job only decides the version number.
       - name: Tag release
         if: inputs.release && steps.version.outputs.commit == 'true'
         shell: pwsh
         run: |
           git tag -a '${{ steps.version.outputs.tag }}' -m 'CSL VPN ${{ steps.version.outputs.version }}'
           git push origin '${{ steps.version.outputs.tag }}'
+
+      # Publishing happens here rather than in release-installer.yml: a tag pushed
+      # with GITHUB_TOKEN never triggers another workflow. release-installer.yml
+      # stays the path for tags pushed by a human and can be run manually to
+      # publish a tag that was missed.
+      - name: Publish GitHub release
+        if: inputs.release && steps.version.outputs.commit == 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          name: CSL VPN v${{ steps.version.outputs.version }}
+          tag_name: ${{ steps.version.outputs.tag }}
+          prerelease: false
+          generate_release_notes: true
+          files: |
+            packaging/out/CSL-VPN-Setup-*.exe
+            packaging/out/CSL-VPN-Client-*.zip
+            packaging/out/SHA256SUMS.txt

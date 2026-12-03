@@ -4,6 +4,14 @@ on:
   push:
     tags:
       - 'v*'
+  # Manual run for a tag that was pushed without triggering a workflow, e.g. by
+  # another workflow using GITHUB_TOKEN. Publishes an existing tag, never moves it.
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing tag to publish, e.g. v1.0.5'
+        required: true
+        type: string
 
 permissions:
   contents: write
@@ -12,8 +20,21 @@ jobs:
   publish:
     runs-on: windows-latest
     steps:
+      - name: Resolve tag
+        id: tag
+        shell: pwsh
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          $tag = if ($env:INPUT_TAG) { $env:INPUT_TAG } else { $env:GITHUB_REF_NAME }
+          if ($tag -notmatch '^v\d+\.\d+\.\d+$') { throw "Unexpected tag name: $tag" }
+          "tag=$tag" >> $env:GITHUB_OUTPUT
+          "version=$($tag.Substring(1))" >> $env:GITHUB_OUTPUT
+
       - name: Check out tagged source
         uses: actions/checkout@v5
+        with:
+          ref: ${{ steps.tag.outputs.tag }}
 
       - name: Set up .NET
         uses: actions/setup-dotnet@v5
@@ -27,13 +48,12 @@ jobs:
       - name: Build installer
         shell: pwsh
         run: |
-          $version = $env:GITHUB_REF_NAME -replace '^v', ''
-          ./packaging/Build-Bundle.ps1 -Version $version
+          ./packaging/Build-Bundle.ps1 -Version '${{ steps.tag.outputs.version }}'
 
       - name: Verify installer and checksum
         shell: pwsh
         run: |
-          $version = $env:GITHUB_REF_NAME -replace '^v', ''
+          $version = '${{ steps.tag.outputs.version }}'
           $setup = Get-Item "packaging/out/CSL-VPN-Setup-$version.exe"
           if ($setup.Length -lt 50MB) { throw 'Installer is unexpectedly small; SoftEther payload may be missing.' }
           $line = Get-Content packaging/out/SHA256SUMS.txt | Where-Object { $_ -match "\s$([regex]::Escape($setup.Name))$" } | Select-Object -First 1
@@ -46,7 +66,7 @@ jobs:
       - name: Upload installer artifact
         uses: actions/upload-artifact@v6
         with:
-          name: CSL-VPN-Windows-Installer-${{ github.ref_name }}
+          name: CSL-VPN-Windows-Installer-${{ steps.tag.outputs.tag }}
           path: |
             packaging/out/CSL-VPN-Setup-*.exe
             packaging/out/CSL-VPN-Client-*.zip
@@ -57,9 +77,9 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          name: CSL VPN ${{ github.ref_name }}
-          tag_name: ${{ github.ref_name }}
-          prerelease: ${{ contains(github.ref_name, '-ci') }}
+          name: CSL VPN ${{ steps.tag.outputs.tag }}
+          tag_name: ${{ steps.tag.outputs.tag }}
+          prerelease: false
           generate_release_notes: true
           files: |
             packaging/out/CSL-VPN-Setup-*.exe
