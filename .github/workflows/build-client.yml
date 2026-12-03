@@ -25,11 +25,6 @@ on:
         required: true
         default: false
         type: boolean
-      probe:
-        description: 'Diagnostic only: inspect candidate SoftEther packages and stop'
-        required: true
-        default: false
-        type: boolean
   push:
     branches: [main]
     paths:
@@ -65,40 +60,6 @@ jobs:
       - name: Install packaging tools
         shell: pwsh
         run: choco install innosetup 7zip -y --no-progress
-
-      - name: Probe SoftEther packages
-        if: inputs.probe
-        shell: pwsh
-        run: |
-          $sevenZip = 'C:\Program Files\7-Zip\7z.exe'
-          New-Item -ItemType Directory -Force probe | Out-Null
-          $candidates = @(
-            @{ Name = '4.44-9807-rtm'; Url = 'https://github.com/SoftEtherVPN/SoftEtherVPN_Stable/releases/download/v4.44-9807-rtm/softether-vpnclient-v4.44-9807-rtm-2025.04.16-windows-x86_x64-intel.exe' },
-            @{ Name = '5.02.5192-x64'; Url = 'https://github.com/SoftEtherVPN/SoftEtherVPN/releases/download/5.2.5192/softether-vpnclient-5.02.5192.x64.exe' }
-          )
-          foreach ($candidate in $candidates) {
-            $file = Join-Path 'probe' ($candidate.Name + '.exe')
-            try { Invoke-WebRequest -Uri $candidate.Url -OutFile $file -TimeoutSec 300 }
-            catch { Write-Host "::warning title=Download $($candidate.Name)::$($_.Exception.Message)"; continue }
-            $hash = (Get-FileHash $file -Algorithm SHA256).Hash.ToLowerInvariant()
-            $sig = Get-AuthenticodeSignature -FilePath $file
-            $signer = if ($sig.SignerCertificate) { $sig.SignerCertificate.Subject } else { 'none' }
-            Write-Host "::notice title=$($candidate.Name)::size=$((Get-Item $file).Length);sha256=$hash;authenticode=$($sig.Status);signer=$signer"
-            $extract = Join-Path 'probe' $candidate.Name
-            & $sevenZip x -y "-o$extract" $file | Out-Null
-            $dataFile = Get-ChildItem -Path $extract -Directory -Recurse |
-              Where-Object { $_.Name -ieq 'DATAFILE' } | Select-Object -First 1
-            if (-not $dataFile) { Write-Host "::warning title=$($candidate.Name)::no DATAFILE"; continue }
-            $entries = Get-ChildItem -Path $dataFile.FullName -File | Sort-Object Name
-            Write-Host "::notice title=$($candidate.Name) payload::$((($entries | ForEach-Object { "$($_.Name)=$($_.Length)" }) -join ','))"
-            $hamcore = $entries | Where-Object { $_.Name -match 'HAMCORE' } | Select-Object -First 1
-            if ($hamcore) {
-              $text = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($hamcore.FullName))
-              $drivers = [regex]::Matches($text, 'DriverPackages/[A-Za-z0-9_./ -]+') |
-                ForEach-Object Value | Sort-Object -Unique
-              Write-Host "::notice title=$($candidate.Name) drivers::count=$($drivers.Count);x64=$(@($drivers | Where-Object { $_ -match 'x64' }).Count);sample=$(($drivers | Select-Object -First 4) -join ' ')"
-            }
-          }
 
       - name: Resolve version
         id: version

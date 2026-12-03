@@ -113,12 +113,43 @@ public sealed class SoftEtherTunnelManagerTests
             new SoftEtherTunnelManager.CommandResult(0, "NicCreate command - Failed\r\nError occurred."),
             new SoftEtherTunnelManager.CommandResult(0, "NicCreate command - Failed"));
 
-        Assert.Contains("neodrvr.sys", message);
+        // The temp directory has no driver package, so the message must call that out.
+        Assert.Contains("No Neo6 adapter driver", message);
         Assert.Contains("attempt 1", message);
         Assert.Contains("attempt 2", message);
         Assert.Contains("NicCreate command - Failed", message);
         Assert.DoesNotContain("\r", message);
         Assert.DoesNotContain("\n", message);
+    }
+
+    [Fact]
+    public void Adapter_driver_lookup_finds_the_ne06_package_anywhere_below_the_client_directory()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "csl-driver-test-" + Guid.NewGuid().ToString("N"));
+        var driverDir = Path.Combine(root, "DriverPackages", "Ne06_Win10", "x64");
+        Directory.CreateDirectory(driverDir);
+        var driver = Path.Combine(driverDir, "Ne06_x64 VPN.cat");
+        File.WriteAllText(driver, "catalog");
+        try
+        {
+            Assert.Equal("Ne06_x64 VPN.cat", SoftEtherTunnelManager.FindAdapterDriver(root));
+
+            var withDriver = SoftEtherTunnelManager.BuildNicCreationError(
+                "CSLVPN", root, "", new SoftEtherTunnelManager.CommandResult(0, ""),
+                new SoftEtherTunnelManager.CommandResult(0, ""));
+            Assert.Contains("Ne06_x64 VPN.cat", withDriver);
+            Assert.Contains("HVCI", withDriver);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Adapter_driver_lookup_returns_null_for_a_missing_directory()
+    {
+        Assert.Null(SoftEtherTunnelManager.FindAdapterDriver(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"))));
     }
 
     [Fact]

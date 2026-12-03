@@ -226,14 +226,52 @@ public sealed class SoftEtherTunnelManager(
 
     /// <summary>Builds an actionable failure message for a missing virtual adapter.</summary>
     internal static string BuildNicCreationError(
-        string nicName, string softEtherDir, string nicList, CommandResult first, CommandResult second) =>
-        $"SoftEther did not create virtual network adapter '{nicName}'. " +
-        $"NicList before the attempt: {Flatten(nicList)}. " +
-        $"NicCreate attempt 1 (exit {first.ExitCode}): {Flatten(first.Output)}. " +
-        $"NicCreate attempt 2 (exit {second.ExitCode}): {Flatten(second.Output)}. " +
-        "The SoftEther virtual network adapter driver is probably missing or not loaded. " +
-        $"Check that {Path.Combine(softEtherDir, "neodrvr.sys")} exists and that the SoftEther VPN Client " +
-        "service can load it, then rerun the installer with administrator rights.";
+        string nicName, string softEtherDir, string nicList, CommandResult first, CommandResult second)
+    {
+        var details = $"SoftEther did not create virtual network adapter '{nicName}'. " +
+            $"NicList before the attempt: {Flatten(nicList)}. " +
+            $"NicCreate attempt 1 (exit {first.ExitCode}): {Flatten(first.Output)}. " +
+            $"NicCreate attempt 2 (exit {second.ExitCode}): {Flatten(second.Output)}. ";
+
+        var driverFile = FindAdapterDriver(softEtherDir);
+        if (driverFile is null)
+        {
+            return details +
+                $"No Neo6 adapter driver (.cat/.sys/.inf) was found in '{softEtherDir}' or its DriverPackages folder. " +
+                "The SoftEther VPN Client was installed without its driver package; reinstall it with administrator rights.";
+        }
+
+        return details +
+            $"The adapter driver package is present ({driverFile}). SoftEther installs this driver on demand, " +
+            "so the usual causes are: the driver is blocked by Windows security policy (memory integrity / " +
+            "HVCI, core isolation, or an endpoint-protection rule), the machine is an ARM64 device (the client " +
+            "does not support ARM64 adapters), or the driver failed to start. Check Device Manager for a " +
+            "network adapter with a warning icon, review Windows Setup API logs, then rerun setup as administrator.";
+    }
+
+    /// <summary>
+    /// Finds the SoftEther virtual adapter driver package next to the client
+    /// binaries or in the extracted DriverPackages folder.
+    /// </summary>
+    internal static string? FindAdapterDriver(string softEtherDir)
+    {
+        if (string.IsNullOrWhiteSpace(softEtherDir) || !Directory.Exists(softEtherDir))
+        {
+            return null;
+        }
+
+        foreach (var pattern in new[] { "Ne06*.cat", "neodrvr*.sys", "Ne06*.inf" })
+        {
+            var hit = Directory.EnumerateFiles(softEtherDir, pattern, SearchOption.AllDirectories)
+                .FirstOrDefault();
+            if (hit is not null)
+            {
+                return Path.GetFileName(hit);
+            }
+        }
+
+        return null;
+    }
 
     private static string Flatten(string value) =>
         string.Join(' ', value.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
