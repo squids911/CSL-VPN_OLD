@@ -603,7 +603,9 @@ Workflow сборки клиента: .github/workflows/build-client.yml. Он �
 Ручной запуск workflow сборки клиента принимает:
 - bump: none / patch / minor / major — на сколько поднять версию; при значении, отличном от none, workflow коммитит Directory.Build.props и README в main с сообщением «Bump product version to X [skip ci]» и собирает уже эту версию;
 - version — явная версия только для этой сборки, без коммита (взаимоисключимо с release);
-- release — создать тег v<версия> после успешной сборки; публикацию выполняет отдельный workflow release-installer.yml. Релиз из ветки, отличной от main, запрещён.
+- release — после успешной сборки создать тег v<версия> и опубликовать GitHub Release с установщиком, клиентским архивом и SHA256SUMS.txt. Требует bump, отличный от none, и ветку main.
+
+Тег, отправленный из workflow, не запускает другие workflow (GitHub подавляет запуски от GITHUB_TOKEN), поэтому публикация релиза выполняется в том же job. Workflow release-installer.yml остаётся для тегов, отправленных вручную, и для «починки»: Actions → Publish Windows installer release → Run workflow с параметром tag (например v1.0.5) соберёт и опубликует уже существующий тег, не перемещая его.
 
 Автоматические сборки по push не меняют репозиторий: к закоммиченной версии добавляется суффикс -ci.<номер запуска>.
 
