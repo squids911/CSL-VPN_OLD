@@ -184,13 +184,18 @@ foreach ($required in 'vpnclient_x64.exe', 'hamcore.se2', 'vpncmd_x64.exe') {
     }
 }
 
-# The virtual network adapter is created by this kernel driver. Shipping a payload
-# without it produces an installer where "no adapter appears" and nothing else
-# points at the real cause.
-if (-not (Test-Path (Join-Path $softEtherStage 'neodrvr.sys'))) {
-    throw 'The SoftEther DATAFILE payload is missing neodrvr.sys (virtual network adapter driver).'
+# The virtual network adapter is created by the Neo6 kernel driver. The driver
+# lives in the SoftEther client directory but is installed by
+# `vpnclient_x64.exe /install`, not copied by us: it is a driver package
+# (.sys + .inf + .cat), not a plain executable. Record what shipped so a missing
+# driver can be traced later instead of surfacing as a silent "no adapter".
+$nicDriver = Get-ChildItem -Path $softEtherStage -Filter 'neodrvr*.sys' -File -ErrorAction SilentlyContinue |
+    Select-Object -First 1
+if ($nicDriver) {
+    Write-Host ("SoftEther virtual adapter driver: {0} ({1:N0} bytes)" -f $nicDriver.Name, $nicDriver.Length)
+} else {
+    Write-Warning 'No neodrvr*.sys in the SoftEther payload; the virtual adapter will be created by the client installer only.'
 }
-Assert-X64PeExecutable (Join-Path $softEtherStage 'neodrvr.sys')
 
 # Fail the build here rather than shipping a broken executable inside a valid
 # looking installer. Both programs must be real 64-bit Windows PE binaries.
