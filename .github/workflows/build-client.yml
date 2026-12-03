@@ -203,7 +203,7 @@ jobs:
       # publish a tag that was missed.
       - name: Publish GitHub release
         if: inputs.release && steps.version.outputs.commit == 'true'
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           name: CSL VPN v${{ steps.version.outputs.version }}
           tag_name: ${{ steps.version.outputs.tag }}
