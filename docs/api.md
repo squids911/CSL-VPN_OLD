@@ -18,7 +18,11 @@ Response `200`:
 { "deviceId": "…", "displayName": "…", "address": "10.255.0.2", "credential": "<per-device bearer token>" }
 ```
 
-Errors: `invalid_network_password` (403), `network_not_configured` (503), `device_revoked` (403), `display_name_in_use` (409), `invalid_display_name`, `invalid_device_id`, `pool_exhausted` (503), `rate_limited` (429).
+Errors: `invalid_network_password` (403), `network_not_configured` (503), `device_revoked` (403), `display_name_in_use` (409), `invalid_display_name`, `invalid_device_id`, `pool_exhausted` (503), `rate_limited` (429). `display_name_in_use` is produced only by the case-insensitive display-name index (`devices_display_name_lower_uq`); any other unique violation is a server error (500), not a name conflict.
+
+The endpoint authenticates the shared password, not the caller: whoever knows
+it may create an identity with any GUID it supplies. See the enrollment trust
+model in `docs/architecture.md`.
 
 The Windows client persists its device GUID and credential under ProgramData. On subsequent starts it authenticates with the per-device credential and does not re-enroll. Reinstall preserves these files by default. Rotating the shared network password affects new registrations only; existing device credentials continue to work.
 

@@ -41,6 +41,7 @@ public sealed class MigrationRunnerTests(ApiFixture fixture)
             ("0004_device_display_name_unique.sql", 1L),
             ("0005_network_password.sql", 1L),
             ("0006_device_revocation_reason.sql", 1L),
+            ("0007_drop_enrollment_codes.sql", 1L),
         }, rows);
     }
 
@@ -60,6 +61,6 @@ public sealed class MigrationRunnerTests(ApiFixture fixture)
             applied.Add(reader.GetString(0));
         }
 
-        Assert.Equal(new[] { "0001_initial.sql", "0002_exclude_gateway.sql", "0003_device_ip_binding.sql", "0004_device_display_name_unique.sql", "0005_network_password.sql", "0006_device_revocation_reason.sql" }, applied);
+        Assert.Equal(new[] { "0001_initial.sql", "0002_exclude_gateway.sql", "0003_device_ip_binding.sql", "0004_device_display_name_unique.sql", "0005_network_password.sql", "0006_device_revocation_reason.sql", "0007_drop_enrollment_codes.sql" }, applied);
     }
 }

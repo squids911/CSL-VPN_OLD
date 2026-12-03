@@ -41,8 +41,10 @@ public static class AdminUiEndpoints
 
     // ---- handlers ----
 
-    private static async Task<IResult> LoginAsync(HttpContext http, IConfiguration configuration)
+    private static async Task<IResult> LoginAsync(
+        HttpContext http, IConfiguration configuration, ILoggerFactory loggerFactory)
     {
+        var logger = loggerFactory.CreateLogger("CSL.Vpn.ControlPlane.AdminUi");
         var adminKey = configuration["AdminApiKey"];
         if (string.IsNullOrEmpty(adminKey))
         {
@@ -55,14 +57,35 @@ public static class AdminUiEndpoints
         var match = key.Length > 0 && KeysMatch(key, adminKey);
         if (!match)
         {
+            // Never log the submitted key, only the fact of the failed attempt.
+            logger.LogWarning(
+                "Admin UI sign-in rejected from {RemoteIp}.",
+                http.Connection.RemoteIpAddress?.ToString() ?? "unknown");
             return Page("CSL VPN — sign in", LoginForm("Invalid key."), StatusCodes.Status401Unauthorized);
         }
 
+        logger.LogInformation(
+            "Admin UI sign-in accepted from {RemoteIp}.",
+            http.Connection.RemoteIpAddress?.ToString() ?? "unknown");
+
         var cookieValue = AdminUiAuth.IssueCookieValue(adminKey, DateTimeOffset.UtcNow);
+        var secure = AdminUiAuth.IsSecureRequest(http, configuration);
+        if (!secure)
+        {
+            // The session cookie is HMAC-signed but not encrypted, so over plain
+            // HTTP it could be captured and replayed. Keep the session for
+            // on-site/loopback administration behind the host firewall, but
+            // report the downgrade prominently. Serve the public UI over HTTPS
+            // through NPM and set RateLimiting:TrustedProxyIp to get Secure.
+            logger.LogWarning(
+                "Admin UI session issued over a non-HTTPS request from {RemoteIp}; the cookie is not marked Secure.",
+                http.Connection.RemoteIpAddress?.ToString() ?? "unknown");
+        }
+
         http.Response.Cookies.Append(AdminUiAuth.CookieName, cookieValue, new CookieOptions
         {
             HttpOnly = true,
-            Secure = AdminUiAuth.IsSecureRequest(http, configuration),
+            Secure = secure,
             SameSite = SameSiteMode.Strict,
             Expires = DateTimeOffset.UtcNow.Add(AdminUiAuth.SessionLifetime),
             Path = "/admin/ui",
@@ -70,8 +93,10 @@ public static class AdminUiEndpoints
         return Results.Redirect("/admin/ui/");
     }
 
-    private static IResult Logout(HttpContext http)
+    private static IResult Logout(HttpContext http, ILoggerFactory loggerFactory)
     {
+        loggerFactory.CreateLogger("CSL.Vpn.ControlPlane.AdminUi").LogInformation(
+            "Admin UI sign-out from {RemoteIp}.", http.Connection.RemoteIpAddress?.ToString() ?? "unknown");
         http.Response.Cookies.Delete(AdminUiAuth.CookieName, new CookieOptions { Path = "/admin/ui" });
         return Results.Redirect("/admin/ui/login");
     }
@@ -108,7 +133,8 @@ public static class AdminUiEndpoints
     }
 
     private static async Task<IResult> SetNetworkPasswordAsync(
-        HttpContext http, NpgsqlDataSource dataSource, CancellationToken cancellationToken)
+        HttpContext http, NpgsqlDataSource dataSource, ILoggerFactory loggerFactory,
+        CancellationToken cancellationToken)
     {
         var form = await http.Request.ReadFormAsync(cancellationToken);
         var password = form["networkPassword"].ToString();
@@ -130,24 +156,45 @@ public static class AdminUiEndpoints
         command.Parameters.AddWithValue("salt", salt);
         command.Parameters.AddWithValue("hash", hash);
         await command.ExecuteNonQueryAsync(cancellationToken);
+        loggerFactory.CreateLogger("CSL.Vpn.ControlPlane.AdminUi").LogInformation(
+            "Shared network password was rotated from {RemoteIp}.",
+            http.Connection.RemoteIpAddress?.ToString() ?? "unknown");
 
         return Results.Redirect("/admin/ui/");
     }
 
     private static async Task<IResult> RevokeAsync(
-        Guid deviceId, NpgsqlDataSource dataSource, CancellationToken cancellationToken)
+        Guid deviceId, HttpContext http, NpgsqlDataSource dataSource,
+        ILoggerFactory loggerFactory, CancellationToken cancellationToken)
     {
-        await DeviceMaintenance.RevokeDeviceAsync(dataSource, deviceId, cancellationToken);
+        var result = await DeviceMaintenance.RevokeDeviceAsync(dataSource, deviceId, cancellationToken);
+        loggerFactory.CreateLogger("CSL.Vpn.ControlPlane.AdminUi").LogWarning(
+            "Device {DeviceId} revoke requested from {RemoteIp}: {Result}.",
+            deviceId, http.Connection.RemoteIpAddress?.ToString() ?? "unknown", result);
         return Results.Redirect("/admin/ui/");
     }
 
     private static async Task<IResult> RenameAsync(
-        Guid deviceId, HttpContext http, NpgsqlDataSource dataSource, CancellationToken cancellationToken)
+        Guid deviceId, HttpContext http, NpgsqlDataSource dataSource, ILoggerFactory loggerFactory,
+        CancellationToken cancellationToken)
     {
         var form = await http.Request.ReadFormAsync(cancellationToken);
         var name = form["displayName"].ToString().Trim();
         if (name.Length is 0 or > 100)
             return Results.BadRequest("Display name must contain 1–100 characters.");
+
+        // Pre-check with the same normalisation as the unique index so the UI
+        // shows a clear message instead of relying on a database exception.
+        await using (var duplicate = dataSource.CreateCommand(
+            "SELECT 1 FROM devices WHERE lower(display_name) = lower(@name) AND id <> @id LIMIT 1"))
+        {
+            duplicate.Parameters.AddWithValue("name", name);
+            duplicate.Parameters.AddWithValue("id", deviceId);
+            if (await duplicate.ExecuteScalarAsync(cancellationToken) is not null)
+            {
+                return Results.Conflict("A device with this display name already exists.");
+            }
+        }
 
         await using var command = dataSource.CreateCommand(
             "UPDATE devices SET display_name = @name WHERE id = @id AND revoked_at IS NULL");
@@ -157,8 +204,13 @@ public static class AdminUiEndpoints
         {
             var changed = await command.ExecuteNonQueryAsync(cancellationToken);
             if (changed == 0) return Results.NotFound();
+            loggerFactory.CreateLogger("CSL.Vpn.ControlPlane.AdminUi").LogInformation(
+                "Device {DeviceId} renamed to {DisplayName} from {RemoteIp}.",
+                deviceId, name, http.Connection.RemoteIpAddress?.ToString() ?? "unknown");
         }
-        catch (PostgresException exception) when (exception.SqlState == PostgresErrorCodes.UniqueViolation)
+        catch (PostgresException exception)
+            when (exception.SqlState == PostgresErrorCodes.UniqueViolation
+                  && exception.ConstraintName == "devices_display_name_lower_uq")
         {
             return Results.Conflict("A device with this display name already exists.");
         }
@@ -256,6 +308,7 @@ public static class AdminUiEndpoints
     private static ValueTask<object?> AuthFilter(EndpointFilterInvocationContext context, EndpointFilterDelegate next)
     {
         var http = context.HttpContext;
+
         var adminKey = http.RequestServices.GetRequiredService<IConfiguration>()["AdminApiKey"];
         if (string.IsNullOrEmpty(adminKey)
             || !AdminUiAuth.IsValidCookie(http.Request.Cookies[AdminUiAuth.CookieName], adminKey, DateTimeOffset.UtcNow))
@@ -269,6 +322,7 @@ public static class AdminUiEndpoints
     private static async ValueTask<object?> CsrfFilter(EndpointFilterInvocationContext context, EndpointFilterDelegate next)
     {
         var http = context.HttpContext;
+
         var adminKey = http.RequestServices.GetRequiredService<IConfiguration>()["AdminApiKey"]!;
         var cookie = http.Request.Cookies[AdminUiAuth.CookieName] ?? string.Empty;
         var form = await http.Request.ReadFormAsync();

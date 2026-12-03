@@ -207,6 +207,43 @@ public sealed class ClientUpdateService(
                 return;
             }
 
+            // SHA-256 proves the download matches the release metadata, but not
+            // that the release itself is genuine. When an Authenticode signer is
+            // pinned, require a valid signature from that subject before running
+            // anything as LocalSystem. Until a CSL code-signing certificate
+            // exists (Updater:PinnedSignerSubject empty), an update is only
+            // downloaded, verified and reported; it is never installed silently.
+            var pinnedSigner = configuration["Updater:PinnedSignerSubject"];
+            if (!string.IsNullOrWhiteSpace(pinnedSigner))
+            {
+                var signerSubject = WindowsExecutableSignature.GetSignerSubject(installerPath);
+                if (signerSubject is null)
+                {
+                    File.Delete(installerPath);
+                    WriteStatus("error", "Installer is not Authenticode-signed; update was not started.");
+                    return;
+                }
+
+                if (!string.Equals(signerSubject, pinnedSigner, StringComparison.OrdinalIgnoreCase))
+                {
+                    File.Delete(installerPath);
+                    WriteStatus("error", "Installer signer does not match the pinned CSL certificate; update was not started.");
+                    return;
+                }
+            }
+            else
+            {
+                // Hash-only mode. Do not run unsigned code silently as
+                // LocalSystem; surface the download for a manual, audited install.
+                File.WriteAllText(LastCheckPath, DateTimeOffset.UtcNow.ToString("O"));
+                WriteStatus(
+                    "manual",
+                    $"CSL VPN {releaseVersion} was downloaded and SHA-256 verified but is not Authenticode-signed. " +
+                    $"Install it manually from {installerPath} after reviewing the release.",
+                    releaseVersion);
+                return;
+            }
+
             WriteStatus("installing", $"Verified CSL VPN {releaseVersion}; starting silent update.", releaseVersion);
             var start = new ProcessStartInfo
             {

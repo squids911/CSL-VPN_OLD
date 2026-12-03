@@ -13,7 +13,7 @@ The build verifies the downloaded SoftEther package, extracts its client payload
 - If `SEVPNCLIENT` already exists, setup validates its executable and adjacent `hamcore.se2`, reuses that installation, and does not change its startup type or remove its files/configuration.
 - If SoftEther is not installed, the bundled client is installed and registered as `SEVPNCLIENT`.
 - Registers CSL VPN Agent as LocalSystem / Automatic, dependent on `SEVPNCLIENT`, with service recovery actions.
-- Preserves the configured `Tunnel.Enabled` value; setup does not force the tunnel on.
+- Enables the tunnel by default for new installs and for upgrades from 1.0.2 and earlier. An administrator who wants it kept off sets `C:\ProgramData\CSL VPN\tunnel-enabled.txt` to `false`; that preference survives upgrades and reinstalls.
 - When enabled by the administrator, the tunnel connects to `v.csl.by:5555`, hub `CSL`, and uses the control-plane-assigned static IPv4 address without adding a default gateway.
 - Sets the service's SoftEther directory to the actual reused or newly installed client location.
 - Removes only obsolete CSL VPN service registrations. It does not uninstall or delete SoftEther, including installations shared with other VPN clients.
@@ -32,11 +32,12 @@ The SoftEther payload directory is retained by Inno Setup on uninstall so that a
 Install .NET 10 SDK, 7-Zip, and Inno Setup 6, then run from the repository root:
 
 ~~~powershell
-./packaging/Build-Bundle.ps1 -Version 1.0.0
+$version = ([xml](Get-Content Directory.Build.props -Raw)).Project.PropertyGroup.Version
+./packaging/Build-Bundle.ps1 -Version $version
 ~~~
 
 Output:
-- `packaging/out/CSL-VPN-Setup-1.0.0.exe`
+- `packaging/out/CSL-VPN-Setup-<version>.exe`
 - `packaging/out/SHA256SUMS.txt`
 
 ## Validation boundary

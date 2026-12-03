@@ -1,0 +1,14 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/CSL.Vpn.ControlPlane/CSL.Vpn.ControlPlane.csproj" />
+    <Project Path="src/CSL.Vpn.Shared/CSL.Vpn.Shared.csproj" />
+    <Project Path="src/CSL.Vpn.WindowsService/CSL.Vpn.WindowsService.csproj" />
+    <Project Path="src/CSL.Vpn.WindowsTray/CSL.Vpn.WindowsTray.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/CSL.Vpn.ControlPlane.Tests/CSL.Vpn.ControlPlane.Tests.csproj" />
+    <Project Path="tests/CSL.Vpn.IntegrationTests/CSL.Vpn.IntegrationTests.csproj" />
+    <Project Path="tests/CSL.Vpn.Shared.Tests/CSL.Vpn.Shared.Tests.csproj" />
+    <Project Path="tests/CSL.Vpn.WindowsService.Tests/CSL.Vpn.WindowsService.Tests.csproj" />
+  </Folder>
+</Solution>

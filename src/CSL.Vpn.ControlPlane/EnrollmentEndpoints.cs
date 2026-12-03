@@ -11,6 +11,8 @@ namespace CSL.Vpn.ControlPlane;
 /// </summary>
 public static class EnrollmentEndpoints
 {
+    private const string DisplayNameConstraint = "devices_display_name_lower_uq";
+
     public static void MapEnrollmentEndpoints(this WebApplication app)
     {
         app.MapPost("/enroll", EnrollAsync).RequireRateLimiting("enrollment");
@@ -142,7 +144,16 @@ public static class EnrollmentEndpoints
         }
         catch (PostgresException exception) when (exception.SqlState == PostgresErrorCodes.UniqueViolation)
         {
-            return Error("display_name_in_use", StatusCodes.Status409Conflict);
+            // Only the display-name index is a client-facing conflict. Any other
+            // unique violation (for example a credential hash collision or a new
+            // index added later) is a server-side error and must not be reported
+            // as a name conflict.
+            if (exception.ConstraintName == DisplayNameConstraint)
+            {
+                return Error("display_name_in_use", StatusCodes.Status409Conflict);
+            }
+
+            throw;
         }
     }
 

@@ -121,6 +121,20 @@ $configPath = Join-Path $installRoot 'agent\appsettings.json'
 if (-not (Test-Path $configPath)) { throw 'Published appsettings.json is missing from the Service payload.' }
 $config = Get-Content -Raw $configPath | ConvertFrom-Json
 $config.Tunnel.SoftEtherDir = $softEtherDir
+# Tunnel state precedence:
+#   1. C:\ProgramData\CSL VPN\tunnel-enabled.txt (administrator preference, survives upgrades)
+#   2. enabled (fresh install, or upgrade from <=1.0.2 which shipped "false"
+#      and never actually turned the tunnel on)
+# The preference file is the supported way to keep the tunnel disabled across
+# reinstalls; editing only appsettings.json is overwritten by the next upgrade.
+$tunnelPreference = Join-Path $dataDir 'tunnel-enabled.txt'
+$tunnelEnabled = $true
+if (Test-Path $tunnelPreference) {
+    $stored = (Get-Content -Raw $tunnelPreference).Trim()
+    if ($stored -eq 'false') { $tunnelEnabled = $false }
+}
+$config.Tunnel.Enabled = $tunnelEnabled
+Set-Content -Path $tunnelPreference -Value ($(if ($tunnelEnabled) { 'true' } else { 'false' })) -Encoding ascii
 $config | ConvertTo-Json -Depth 10 | Set-Content -Path $configPath -Encoding UTF8
 
 New-Service -Name $serviceName -DisplayName 'CSL VPN Agent' -BinaryPathName ('"{0}"' -f $agentExe) -StartupType Automatic -DependsOn 'SEVPNCLIENT' | Out-Null
@@ -144,4 +158,4 @@ Write-Host 'CSL VPN installed successfully.'
 Write-Host "Service: $serviceName (LocalSystem, Automatic; depends on SEVPNCLIENT)"
 Write-Host "Tray: $trayExe"
 Write-Host "Data: $dataDir"
-Write-Host "Tunnel.Enabled preserved: $($config.Tunnel.Enabled)"
+Write-Host "Tunnel.Enabled: $($config.Tunnel.Enabled) (preference: $tunnelPreference)"

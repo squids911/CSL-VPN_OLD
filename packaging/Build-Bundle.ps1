@@ -1,5 +1,11 @@
 [CmdletBinding()]
-param([string]$Version = '1.0.1')
+param([string]$Version)
+
+if (-not $Version) {
+    # Single source of truth for the product version.
+    $props = [xml](Get-Content (Join-Path (Split-Path $PSScriptRoot -Parent) 'Directory.Build.props') -Raw)
+    $Version = $props.Project.PropertyGroup.Version
+}
 
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path $PSScriptRoot -Parent

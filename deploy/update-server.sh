@@ -10,10 +10,25 @@ BACKUP_ROOT="/var/backups/csl-vpn"
 ENV_FILE="$DEPLOY_ROOT/deploy/.env"
 COMPOSE_FILE=""
 OVERRIDE_FILE="$STATE_ROOT/compose.override.yaml"
-API_URL="http://10.254.100.252:8088/health/ready"
-DB_CONTAINER="deploy-db-1"
-API_CONTAINER="deploy-api-1"
 LOCK_FILE="/run/lock/csl-vpn-server-update.lock"
+
+# Deployment-specific values come from deploy/.env; the defaults keep existing
+# installations working unchanged.
+env_value() {
+  local key="$1" default="$2" value=""
+  if [[ -f "$ENV_FILE" ]]; then
+    value="$(sed -n "s/^[[:space:]]*${key}[[:space:]]*=[[:space:]]*//p" "$ENV_FILE" | tail -n 1 \
+      | sed -e 's/[[:space:]]*$//' -e 's/^["'"'"']//' -e 's/["'"'"']$//')"
+  fi
+  printf '%s' "${value:-$default}"
+}
+
+API_BIND_ADDRESS="$(env_value API_BIND_ADDRESS 10.254.100.252)"
+API_PORT="$(env_value API_PORT 8088)"
+COMPOSE_PROJECT_NAME_VALUE="$(env_value COMPOSE_PROJECT_NAME deploy)"
+API_URL="http://${API_BIND_ADDRESS}:${API_PORT}/health/ready"
+DB_CONTAINER="${COMPOSE_PROJECT_NAME_VALUE}-db-1"
+API_CONTAINER="${COMPOSE_PROJECT_NAME_VALUE}-api-1"
 
 mkdir -p "$STATE_ROOT" "$API_STATE_ROOT" "$RELEASE_ROOT" "$BACKUP_ROOT" /run/lock
 exec 9>"$LOCK_FILE"

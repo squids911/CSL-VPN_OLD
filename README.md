@@ -340,7 +340,7 @@ SoftEtherIpBindingService может синхронизировать прави
 - маска подсети: 255.255.252.0;
 - каталог SoftEther: C:\Program Files\CSL VPN\softether.
 
-Туннель необязателен и управляется параметром Tunnel:Enabled. Не предполагайте, что он включён в каждой сборке или конфигурации развёртывания; проверяйте фактический appsettings и содержимое установщика.
+Туннель включён по умолчанию (Tunnel:Enabled = true в appsettings.json и в `Tunnel.Enabled` по умолчанию в коде). Установщик фиксирует выбор администратора в `C:\ProgramData\CSL VPN\tunnel-enabled.txt`: значение `false` в этом файле сохраняет туннель выключенным при обновлениях и переустановках. Машины, обновлённые с версии ≤1.0.2, где в payload было `false`, включают туннель однократно. Не редактируйте только `appsettings.json` — его перезаписывает следующее обновление.
 
 ### Приложение в трее
 
@@ -385,6 +385,8 @@ SoftEtherIpBindingService может синхронизировать прави
 Типовая команда (версию следует указывать явно):
 
 ~~~powershell
+./packaging/Build-Bundle.ps1            # версия берётся из Directory.Build.props
+# или явно:
 ./packaging/Build-Bundle.ps1 -Version 1.0.2
 ~~~
 
@@ -507,7 +509,7 @@ docker compose --env-file deploy/.env -f deploy/compose.yaml up -d --no-deps --f
 - device_credentials: хешированные учётные данные отдельных устройств;
 - address_pool: уникальные зарезервированные IPv4-адреса;
 - sessions: аренда сессий и временные метки heartbeat, не более одной активной сессии на устройство;
-- enrollment_codes: поддержка одноразовых кодов регистрации в начальной схеме;
+- enrollment_codes: таблица из начальной схемы, удаляется миграцией 0007_drop_enrollment_codes.sql; одноразовые коды регистрации не используются;
 - network_settings: верификатор общего пароля сети;
 - последующие миграции добавляют дополнительные столбцы и таблицы, включая метаданные готовности политик.
 
@@ -522,7 +524,8 @@ docker compose --env-file deploy/.env -f deploy/compose.yaml up -d --no-deps --f
 - Агент проверяет стабильные GitHub Releases, обычно не чаще одного раза в семь дней.
 - Он отслеживает сохранённое расписание и поддерживает ручной запуск проверки из трея через защищённый локальный канал CSL.Vpn.Updates.
 - Скачивает установщик и манифест контрольных сумм из релиза.
-- Проверяет SHA-256 до запуска установщика в тихом режиме от имени LocalSystem.
+- Проверяет SHA-256 скачанного установщика.
+- Запускает установщик в тихом режиме от имени LocalSystem **только** если задан `Updater:PinnedSignerSubject` и подпись Authenticode действительна и принадлежит этому субъекту. Пока сертификат подписи кода CSL не выпущен, проверенный установщик не запускается автоматически: статус `manual` в `updates/status.json`, установка выполняется администратором вручную (трей показывает «manual install required»).
 - Записывает состояние обновления в ProgramData, откуда его читает приложение в трее.
 - Неудачная загрузка или ошибка проверки контрольной суммы не должны изменять установленный клиент.
 - Идентификатор устройства в ProgramData должен сохраняться при обновлении клиента.
@@ -530,8 +533,10 @@ docker compose --env-file deploy/.env -f deploy/compose.yaml up -d --no-deps --f
 ### Сервер
 
 Скрипты:
-- deploy/install-updater.sh
+- deploy/install-updater.sh (также устанавливает антиспуфинг через deploy/install-antispoof.sh)
 - deploy/update-server.sh
+- deploy/sync-antispoof.sh, deploy/install-antispoof.sh
+- Ключи API_BIND_ADDRESS, API_PORT, COMPOSE_PROJECT_NAME, POSTGRES_USER/POSTGRES_DB берутся из deploy/.env.
 
 Обновлятор использует стабильные GitHub Releases, а не произвольные ветки или артефакты CI. Он:
 1. определяет последний стабильный тег релиза;
