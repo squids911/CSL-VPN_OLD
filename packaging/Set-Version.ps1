@@ -22,32 +22,41 @@ $ErrorActionPreference = 'Stop'
 $repo = Split-Path $PSScriptRoot -Parent
 $propsPath = Join-Path $repo 'Directory.Build.props'
 if (-not (Test-Path $propsPath)) { throw "Directory.Build.props not found at $propsPath" }
-
 $names = @('Version', 'AssemblyVersion', 'FileVersion', 'InformationalVersion')
-$alternation = $names -join '|'
-# Deliberately unanchored at the end: Windows runners check the file out with
-# CRLF, and a `$` anchor would then reject every line.
-# Groups: 1 = leading whitespace, "name" = element name, 2 = version,
-# 3 = optional ".0" build suffix, 4 = closing tag, which is matched back to the
-# captured element name.
-$pattern = '(?m)^(\s*)<(?<name>' + $alternation + ')(\d+\.\d+\.\d+)(\.0)?(</\k<name>)'
+
+# Work line by line: splitting on "`n" keeps any "\r" inside the line, so the
+# same code handles LF and CRLF checkouts without anchoring tricks.
 $text = [IO.File]::ReadAllText($propsPath)
-$found = [regex]::Matches($text, $pattern)
-if ($found.Count -eq 0) {
-    throw "No version properties found in $propsPath. Expected <Version>, <AssemblyVersion>, <FileVersion> and <InformationalVersion> entries."
+$lines = $text -split "`n"
+
+function Find-VersionLine([string]$element) {
+    $pattern = '<' + $element + '>(\d+\.\d+\.\d+)(\.0)?</' + $element + '>'
+    for ($i = 0; $i -lt $lines.Count; $i++) {
+        $match = [regex]::Match($lines[$i], $pattern)
+        if ($match.Success) { return [pscustomobject]@{ Index = $i; Match = $match; Pattern = $pattern } }
+    }
+    return $null
 }
 
-$current = $found[0].Groups[2].Value
+$versions = @{}
+$located = @{}
+foreach ($name in $names) {
+    $hit = Find-VersionLine $name
+    if (-not $hit) {
+        $sample = ($lines | Select-Object -First 8) -join ' | '
+        throw "Could not find <$name> in $propsPath. First lines: $sample"
+    }
+    $versions[$name] = $hit.Match.Groups[1].Value
+    $located[$name] = $hit
+}
+
+$current = $versions['Version']
 # Every property must agree before we rewrite them; a partially bumped file is
 # worse than a loud failure.
-foreach ($match in $found) {
-    if ($match.Groups[2].Value -ne $current) {
-        throw "Inconsistent versions in Directory.Build.props: $current vs $($match.Groups[2].Value). Align them first."
+foreach ($name in $names) {
+    if ($versions[$name] -ne $current) {
+        throw "Inconsistent versions in Directory.Build.props: Version is $current but $name is $($versions[$name]). Align them first."
     }
-}
-$seen = @($found | ForEach-Object { $_.Groups['name'].Value.TrimEnd('>') } | Sort-Object -Unique)
-if ($seen.Count -ne $names.Count) {
-    throw "Expected all of $($names -join ', ') in Directory.Build.props; found $($seen -join ', ')."
 }
 
 if ($PSCmdlet.ParameterSetName -eq 'Explicit') {
@@ -67,32 +76,27 @@ if ($target -eq $current) {
 } elseif ($DryRun) {
     Write-Host "Would set version $current -> $target"
 } else {
-    # Rebuild the file piecewise so the new version never goes through a regex
-    # replacement string (backtick/dollar escaping there is easy to get wrong).
-    $builder = New-Object System.Text.StringBuilder
-    $cursor = 0
-    foreach ($match in $found) {
-        [void]$builder.Append($text.Substring($cursor, $match.Index - $cursor))
-        [void]$builder.Append($match.Groups[1].Value)
-        [void]$builder.Append('<')
-        [void]$builder.Append($match.Groups['name'].Value)
-        [void]$builder.Append($target)
-        [void]$builder.Append($match.Groups[3].Value)
-        [void]$builder.Append($match.Groups[4].Value)
-        $cursor = $match.Index + $match.Length
+    Write-Host "Setting version $current -> $target"
+    foreach ($name in $names) {
+        $hit = $located[$name]
+        $line = $lines[$hit.Index]
+        $match = $hit.Match
+        # Splice by index: a regex replacement string would need careful
+        # backtick and dollar escaping, which is easy to get wrong.
+        $lines[$hit.Index] = $line.Substring(0, $match.Index) +
+            '<' + $name + '>' + $target + $match.Groups[2].Value + '</' + $name + '>' +
+            $line.Substring($match.Index + $match.Length)
     }
-    [void]$builder.Append($text.Substring($cursor))
     # UTF-8 without BOM: MSBuild reads either, but a BOM shows up as a spurious
     # diff line for reviewers.
-    [IO.File]::WriteAllText($propsPath, $builder.ToString(), (New-Object System.Text.UTF8Encoding($false)))
+    [IO.File]::WriteAllText($propsPath, ($lines -join "`n"), (New-Object System.Text.UTF8Encoding($false)))
     Write-Host "Version set to $target in Directory.Build.props"
 }
 
 $readmePath = Join-Path $repo 'README.md'
 if (-not $DryRun -and (Test-Path $readmePath)) {
     $readme = [IO.File]::ReadAllText($readmePath)
-    $buildExample = '(Build-Bundle\.ps1 -Version )\d+\.\d+\.\d+'
-    $updated = [regex]::Replace($readme, $buildExample, ('$1' + $target))
+    $updated = [regex]::Replace($readme, '(Build-Bundle\.ps1 -Version )\d+\.\d+\.\d+', ('$1' + $target))
     if ($updated -ne $readme) {
         [IO.File]::WriteAllText($readmePath, $updated, (New-Object System.Text.UTF8Encoding($false)))
         Write-Host 'Updated version examples in README.md'

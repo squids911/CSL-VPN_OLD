@@ -82,6 +82,9 @@ jobs:
           if ($explicit -and $release) {
             throw 'Use either an explicit version or a release, not both: a release needs the bump commit.'
           }
+          if ($release -and $bump -eq 'none') {
+            throw 'A release needs bump to be patch, minor or major.'
+          }
 
           if ($isPush) {
             # Automatic builds never change the repository: suffix the committed version.
