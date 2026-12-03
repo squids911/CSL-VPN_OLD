@@ -70,6 +70,7 @@ jobs:
           INPUT_RELEASE: ${{ inputs.release }}
           EVENT_NAME: ${{ github.event_name }}
         run: |
+          try {
           $bump = if ($env:INPUT_BUMP) { $env:INPUT_BUMP } else { 'none' }
           $explicit = $env:INPUT_VERSION
           $isPush = $env:EVENT_NAME -eq 'push'
@@ -100,6 +101,11 @@ jobs:
           "commit=$commit" >> $env:GITHUB_OUTPUT
           "tag=v$version" >> $env:GITHUB_OUTPUT
           Write-Host "Building $version (commit=$commit)"
+          } catch {
+            $detail = ($_ | Out-String) -replace '\r?\n', ' | '
+            Write-Host "::error title=Version resolution failed::$detail"
+            throw
+          }
 
       - name: Apply version bump
         if: steps.version.outputs.commit == 'true'
