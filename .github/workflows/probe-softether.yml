@@ -1,0 +1,75 @@
+name: Probe SoftEther package
+
+# Temporary diagnostic workflow: downloads the candidate SoftEther client
+# packages and reports what they contain, so the pinned version can be chosen
+# from evidence instead of guesswork. Safe to delete.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    name: Inspect SoftEther packages
+    runs-on: windows-latest
+    steps:
+      - name: Download and inspect packages
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          New-Item -ItemType Directory -Force probe | Out-Null
+          $sevenZip = 'C:\Program Files\7-Zip\7z.exe'
+          if (-not (Test-Path $sevenZip)) { choco install 7zip -y --no-progress | Out-Null }
+          if (-not (Test-Path $sevenZip)) { $sevenZip = (Get-Command 7z.exe).Source }
+
+          $candidates = @(
+            @{ Name = '4.44-9807-rtm'; Url = 'https://github.com/SoftEtherVPN/SoftEtherVPN_Stable/releases/download/v4.44-9807-rtm/softether-vpnclient-v4.44-9807-rtm-2025.04.16-windows-x86_x64-intel.exe' },
+            @{ Name = '5.02.5192-x64'; Url = 'https://github.com/SoftEtherVPN/SoftEtherVPN/releases/download/5.2.5192/softether-vpnclient-5.02.5192.x64.exe' }
+          )
+
+          foreach ($candidate in $candidates) {
+            $file = Join-Path 'probe' ($candidate.Name + '.exe')
+            Write-Host "=== $($candidate.Name)"
+            try {
+              Invoke-WebRequest -Uri $candidate.Url -OutFile $file -TimeoutSec 300
+            } catch {
+              Write-Host "::warning title=Download failed $($candidate.Name)::$($_.Exception.Message)"
+              continue
+            }
+
+            $size = (Get-Item $file).Length
+            $hash = (Get-FileHash $file -Algorithm SHA256).Hash.ToLowerInvariant()
+            $signature = Get-AuthenticodeSignature -FilePath $file
+            $signer = if ($signature.SignerCertificate) { $signature.SignerCertificate.Subject } else { 'none' }
+            Write-Host "size=$size sha256=$hash status=$($signature.Status) signer=$signer"
+            Write-Host "::notice title=$($candidate.Name) size/signature::size=$size bytes; sha256=$hash; Authenticode=$($signature.Status); signer=$signer"
+
+            $extract = Join-Path 'probe' ($candidate.Name + '-x')
+            & $sevenZip x -y "-o$extract" $file | Out-Null
+            $dataFile = Get-ChildItem -Path $extract -Directory -Recurse |
+              Where-Object { $_.Name -ieq 'DATAFILE' } | Select-Object -First 1
+            if (-not $dataFile) {
+              Write-Host "::warning title=$($candidate.Name) layout::No DATAFILE directory in the extracted setup."
+              continue
+            }
+
+            $entries = Get-ChildItem -Path $dataFile.FullName -File | Sort-Object Name
+            Write-Host ('DATAFILE entries: ' + (($entries | ForEach-Object { "$($_.Name)=$($_.Length)" }) -join ', '))
+            Write-Host "::notice title=$($candidate.Name) payload::entries=$($entries.Count); names=$(($entries | ForEach-Object Name) -join ',')"
+
+            $hamcore = $entries | Where-Object { $_.Name -match 'HAMCORE' } | Select-Object -First 1
+            if ($hamcore) {
+              $bytes = [IO.File]::ReadAllBytes($hamcore.FullName)
+              # hamcore.se2 is an index plus NUL-separated entry names. Search the
+              # raw bytes for the driver package paths SoftEther extracts from it.
+              $text = [Text.Encoding]::ASCII.GetString($bytes)
+              $driverEntries = [regex]::Matches($text, 'DriverPackages/[A-Za-z0-9_./ -]+') |
+                ForEach-Object { $_.Value } | Sort-Object -Unique
+              $x64Drivers = @($driverEntries | Where-Object { $_ -match 'x64' })
+              Write-Host ('driver entries: ' + (($driverEntries | Select-Object -First 20) -join ', '))
+              Write-Host "::notice title=$($candidate.Name) drivers::hamcore=$($hamcore.Name) ($($hamcore.Length) bytes); driverEntries=$($driverEntries.Count); x64=$($x64Drivers.Count); sample=$(($x64Drivers | Select-Object -First 3) -join ' ')"
+            } else {
+              Write-Host "::warning title=$($candidate.Name) hamcore::No HAMCORE entry found in DATAFILE."
+            }
+          }
