@@ -228,10 +228,55 @@ if ($LASTEXITCODE -ne 0) { throw "Inno Setup compilation failed: $LASTEXITCODE" 
 
 $setupExe = Join-Path $out "CSL-VPN-Setup-$packageVersion.exe"
 if (-not (Test-Path $setupExe)) { throw "Installer output missing: $setupExe" }
+
+# Optional Authenticode signing. Both values come from the environment so no
+# certificate material is ever stored in the repository. Clients only install
+# silently when the signer matches Updater:PinnedSignerSubject.
+if ($env:CSLVPN_SIGN_CERT_PATH) {
+    $signtool = (Get-ChildItem (Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\bin') -Filter signtool.exe -Recurse -ErrorAction SilentlyContinue |
+        Sort-Object FullName -Descending | Select-Object -First 1).FullName
+    if (-not $signtool) { throw 'signtool.exe was not found in the Windows SDK.' }
+    $signArguments = @('sign', '/fd', 'SHA256', '/td', 'SHA256')
+    if ($env:CSLVPN_SIGN_TIMESTAMP_URL) {
+        $signArguments += @('/tr', $env:CSLVPN_SIGN_TIMESTAMP_URL)
+    } else {
+        $signArguments += '/t'
+        $signArguments += 'http://timestamp.digicert.com'
+    }
+    if ($env:CSLVPN_SIGN_CERT_PASSWORD) {
+        $signArguments += @('/f', $env:CSLVPN_SIGN_CERT_PATH, '/p', $env:CSLVPN_SIGN_CERT_PASSWORD)
+    } else {
+        $signArguments += @('/f', $env:CSLVPN_SIGN_CERT_PATH)
+    }
+    foreach ($binary in @($setupExe,
+            (Join-Path $stage 'agent\CSL.Vpn.WindowsService.exe'),
+            (Join-Path $stage 'tray\CSL.Vpn.WindowsTray.exe'))) {
+        & $signtool @signArguments $binary
+        if ($LASTEXITCODE -ne 0) { throw "signtool failed for $binary (exit $LASTEXITCODE)." }
+    }
+
+    $signed = Get-AuthenticodeSignature -FilePath $setupExe
+    if ($signed.Status -ne [System.Management.Automation.SignatureStatus]::Valid) {
+        throw "The installer signature is not valid after signing: $($signed.Status)"
+    }
+    Write-Host "Installer signed by: $($signed.SignerCertificate.Subject)"
+}
+
 $setupHash = (Get-FileHash $setupExe -Algorithm SHA256).Hash.ToLowerInvariant()
 $softEtherHash = $downloadHash
+# Client-only archive: the agent, the tray and the pinned SoftEther payload,
+# for machines where the full installer is not used.
+$clientZip = Join-Path $out "CSL-VPN-Client-$packageVersion.zip"
+if (Test-Path $clientZip) { Remove-Item $clientZip -Force }
+Compress-Archive -Path (Join-Path $stage 'agent'), (Join-Path $stage 'tray'),
+    (Join-Path $stage 'softether'), (Join-Path $stage 'README.txt') -DestinationPath $clientZip -CompressionLevel Optimal
+if (-not (Test-Path $clientZip)) { throw "Client archive was not created: $clientZip" }
+$clientHash = (Get-FileHash $clientZip -Algorithm SHA256).Hash.ToLowerInvariant()
+Write-Host ("Client archive ready: {0} ({1:N0} bytes)" -f $clientZip, (Get-Item $clientZip).Length)
+
 @"
 $setupHash  $(Split-Path $setupExe -Leaf)
+$clientHash  $(Split-Path $clientZip -Leaf)
 $softEtherHash  $softEtherFile
 SoftEther signer: $($signature.SignerCertificate.Subject)
 "@ | Set-Content -Path (Join-Path $out 'SHA256SUMS.txt') -Encoding ascii

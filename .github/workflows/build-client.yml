@@ -1,0 +1,119 @@
+name: Build Windows client
+
+# Builds the Windows client payload on demand and on every change that touches
+# the client, the packaging scripts or this workflow. The release workflow stays
+# responsible for publishing tagged installers.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version to stamp (defaults to Directory.Build.props)'
+        required: false
+        type: string
+  push:
+    branches: [main]
+    paths:
+      - 'src/CSL.Vpn.WindowsService/**'
+      - 'src/CSL.Vpn.WindowsTray/**'
+      - 'src/CSL.Vpn.Shared/**'
+      - 'packaging/**'
+      - 'Directory.Build.props'
+      - '.github/workflows/build-client.yml'
+  pull_request:
+    paths:
+      - 'src/CSL.Vpn.WindowsService/**'
+      - 'src/CSL.Vpn.WindowsTray/**'
+      - 'src/CSL.Vpn.Shared/**'
+      - 'packaging/**'
+      - 'Directory.Build.props'
+      - '.github/workflows/build-client.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  client:
+    name: Windows x64 client
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Install packaging tools
+        shell: pwsh
+        run: choco install innosetup 7zip -y --no-progress
+
+      - name: Resolve version
+        id: version
+        shell: pwsh
+        run: |
+          $version = '${{ inputs.version }}'
+          if (-not $version) {
+            $version = ([xml](Get-Content Directory.Build.props -Raw)).Project.PropertyGroup.Version
+            $version = "$version-ci.${{ github.run_number }}"
+          }
+          "version=$version" >> $env:GITHUB_OUTPUT
+          Write-Host "Building $version"
+
+      - name: Test client projects
+        shell: pwsh
+        run: |
+          dotnet test tests/CSL.Vpn.Shared.Tests/CSL.Vpn.Shared.Tests.csproj --configuration Release
+          dotnet test tests/CSL.Vpn.WindowsService.Tests/CSL.Vpn.WindowsService.Tests.csproj --configuration Release
+
+      - name: Build client bundle
+        shell: pwsh
+        env:
+          # Optional signing: add CSLVPN_SIGN_CERT_BASE64 / CSLVPN_SIGN_CERT_PASSWORD
+          # as repository secrets to have signtool sign the binaries.
+          CSLVPN_SIGN_CERT_BASE64: ${{ secrets.CSLVPN_SIGN_CERT_BASE64 }}
+          CSLVPN_SIGN_CERT_PASSWORD: ${{ secrets.CSLVPN_SIGN_CERT_PASSWORD }}
+        run: |
+          $version = '${{ steps.version.outputs.version }}'
+          if ($env:CSLVPN_SIGN_CERT_BASE64) {
+            $certPath = Join-Path $env:RUNNER_TEMP 'csl-signing.pfx'
+            [IO.File]::WriteAllBytes($certPath, [Convert]::FromBase64String($env:CSLVPN_SIGN_CERT_BASE64))
+            $env:CSLVPN_SIGN_CERT_PATH = $certPath
+            $env:CSLVPN_SIGN_TIMESTAMP_URL = 'http://timestamp.digicert.com'
+          }
+          ./packaging/Build-Bundle.ps1 -Version $version
+
+      - name: Verify artifacts
+        shell: pwsh
+        env:
+          CSLVPN_SIGN_CERT_BASE64: ${{ secrets.CSLVPN_SIGN_CERT_BASE64 }}
+        run: |
+          $version = '${{ steps.version.outputs.version }}'
+          $setup = Get-Item "packaging/out/CSL-VPN-Setup-$version.exe"
+          $client = Get-Item "packaging/out/CSL-VPN-Client-$version.zip"
+          if ($setup.Length -lt 50MB) { throw 'Installer is unexpectedly small; SoftEther payload may be missing.' }
+          if ($client.Length -lt 40MB) { throw 'Client archive is unexpectedly small; SoftEther payload may be missing.' }
+          foreach ($file in @($setup, $client)) {
+            $expected = (Get-Content packaging/out/SHA256SUMS.txt |
+              Where-Object { $_ -match "\s$([regex]::Escape($file.Name))$" } |
+              Select-Object -First 1) -split '\s+' | Select-Object -First 1
+            if (-not $expected) { throw "Checksum entry is missing for $($file.Name)" }
+            $actual = (Get-FileHash $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($expected.ToLowerInvariant() -ne $actual) { throw "SHA-256 mismatch for $($file.Name)" }
+          }
+          if ($env:CSLVPN_SIGN_CERT_BASE64) {
+            $signature = Get-AuthenticodeSignature -FilePath $setup.FullName
+            if ($signature.Status -ne [System.Management.Automation.SignatureStatus]::Valid) {
+              throw "Installer signature is not valid: $($signature.Status)"
+            }
+          }
+          Get-Content packaging/out/SHA256SUMS.txt
+
+      - name: Upload client artifacts
+        uses: actions/upload-artifact@v6
+        with:
+          name: CSL-VPN-Client-${{ steps.version.outputs.version }}
+          path: |
+            packaging/out/CSL-VPN-Setup-*.exe
+            packaging/out/CSL-VPN-Client-*.zip
+            packaging/out/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 30
