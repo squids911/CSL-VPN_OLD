@@ -6,6 +6,21 @@ The x64 setup package contains the self-contained .NET 10 Windows Service, the W
 
 The build verifies the downloaded SoftEther package, extracts its client payload, and validates the resulting x64 executables before packaging.
 
+## Why the SoftEther VPN Client stays pinned to 4.44 Build 9807 RTM
+
+Two upstream channels were evaluated on 2026-12-03 by inspecting the actual packages in CI:
+
+| Package | Size | Authenticode | Payload |
+| --- | --- | --- | --- |
+| `softether-vpnclient-v4.44-9807-rtm-...-intel.exe` (SoftEtherVPN_Stable) | 56 249 368 | **Valid**, `CN=SOFTETHER CORPORATION` | `VPNCLIENT_X64.EXE`, `VPNCMD_X64.EXE`, `RAW_HAMCORE.SE2`, `INSTALL_SRC.DAT` |
+| `softether-vpnclient-5.02.5192.x64.exe` (SoftEtherVPN, Developer Edition) | 42 286 592 | **NotSigned** | `installer.exe`/resources only; no `DATAFILE` tree |
+
+So the Developer Edition build is not a drop-in replacement: it is unsigned, and it does not ship the `DATAFILE` payload this packager extracts and verifies. Moving to 5.x would mean redesigning the extraction *and* losing the signature check that currently gates the build.
+
+The adapter driver is not one of those `DATAFILE` files. SoftEther stores it inside `hamcore.se2` under `DriverPackages/Ne06_Win10/<arch>/` and extracts it on demand when a virtual adapter is created. `neodrvr.sys` therefore does not appear as a standalone file in `{app}\softether`, which is why the client reports the driver's absence through `FindAdapterDriver` (which searches `DriverPackages` too) rather than through a plain file check.
+
+Revisit this pin when either (a) upstream publishes a signed 5.x client with the same `DATAFILE` layout, or (b) the server moves to a SoftEther version that a 4.44 client can no longer talk to — protocol compatibility, not packaging, would force the upgrade.
+
 ## Install behavior
 
 - Requires 64-bit Windows 10/11 or Windows Server and administrator privileges.
