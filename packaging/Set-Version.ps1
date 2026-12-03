@@ -23,21 +23,28 @@ $repo = Split-Path $PSScriptRoot -Parent
 $propsPath = Join-Path $repo 'Directory.Build.props'
 if (-not (Test-Path $propsPath)) { throw "Directory.Build.props not found at $propsPath" }
 
+$names = 'Version', 'AssemblyVersion', 'FileVersion', 'InformationalVersion'
 # Deliberately unanchored: Windows runners check the file out with CRLF, and a
 # `$` anchor would then reject every line.
-$pattern = '(?m)^(\s*<(?:Version|AssemblyVersion|FileVersion|InformationalVersion)>)(\d+\.\d+\.\d+)(\.0)?(</(?:Version|AssemblyVersion|FileVersion|InformationalVersion)>)'
-$matchesInFile = [regex]::Matches([IO.File]::ReadAllText($propsPath), $pattern)
-if ($matchesInFile.Count -eq 0) {
+$pattern = '(?m)^(\s*<(' + ($names -join '|') + '>)(\d+\.\d+\.\d+)(\.0)?(</(' + ($names -join '|') + ')>)'
+
+$text = [IO.File]::ReadAllText($propsPath)
+$found = [regex]::Matches($text, $pattern)
+if ($found.Count -eq 0) {
     throw "No version properties found in $propsPath. Expected <Version>, <AssemblyVersion>, <FileVersion> and <InformationalVersion> entries."
 }
-$current = $matchesInFile[0].Groups[2].Value
 
+$current = $found[0].Groups[3].Value
 # Every property must agree before we rewrite them; a partially bumped file is
 # worse than a loud failure.
-foreach ($m in $matchesInFile) {
-    if ($m.Groups[2].Value -ne $current) {
-        throw "Inconsistent versions in Directory.Build.props: $current vs $($m.Groups[2].Value). Align them first."
+foreach ($match in $found) {
+    if ($match.Groups[3].Value -ne $current) {
+        throw "Inconsistent versions in Directory.Build.props: $current vs $($match.Groups[3].Value). Align them first."
     }
+}
+$seen = @($found | ForEach-Object { $_.Groups[2].Value } | Sort-Object -Unique)
+if ($seen.Count -ne $names.Count) {
+    throw "Expected all of $($names -join ', ') in Directory.Build.props; found $($seen -join ', ')."
 }
 
 if ($PSCmdlet.ParameterSetName -eq 'Explicit') {
@@ -46,11 +53,9 @@ if ($PSCmdlet.ParameterSetName -eq 'Explicit') {
     $target = $current
     if ($Bump -ne 'none') {
         $parts = $current.Split('.') | ForEach-Object { [int]$_ }
-        switch ($Bump) {
-            'major' { $target = "$($parts[0] + 1).0.0" }
-            'minor' { $target = "$($parts[0]).$($parts[1] + 1).0" }
-            'patch' { $target = "$($parts[0]).$($parts[1]).$($parts[2] + 1)" }
-        }
+        if ($Bump -eq 'major') { $target = "$($parts[0] + 1).0.0" }
+        if ($Bump -eq 'minor') { $target = "$($parts[0]).$($parts[1] + 1).0" }
+        if ($Bump -eq 'patch') { $target = "$($parts[0]).$($parts[1]).$($parts[2] + 1)" }
     }
 }
 
@@ -59,31 +64,39 @@ if ($target -eq $current) {
 } elseif ($DryRun) {
     Write-Host "Would set version $current -> $target"
 } else {
-    $text = [IO.File]::ReadAllText($propsPath)
-    Write-Host "Setting version $current -> $target"
-    $text = [regex]::Replace($text, $pattern, {
-            param($m)
-            "$($m.Groups[1].Value)$target$($m.Groups[3].Value)$($m.Groups[4].Value)"
-        })
-    # Keep a byte-order mark out of the file: MSBuild reads UTF-8 either way, but
-    # a BOM shows up as a spurious diff line for reviewers.
-    [IO.File]::WriteAllText($propsPath, $text, (New-Object System.Text.UTF8Encoding($false)))
+    # Rebuild the file piecewise so the new version never goes through a regex
+    # replacement string (backtick/dollar escaping there is easy to get wrong).
+    $builder = New-Object System.Text.StringBuilder
+    $cursor = 0
+    foreach ($match in $found) {
+        [void]$builder.Append($text.Substring($cursor, $match.Index - $cursor))
+        [void]$builder.Append($match.Groups[1].Value)
+        [void]$builder.Append($match.Groups[2].Value)
+        [void]$builder.Append($target)
+        [void]$builder.Append($match.Groups[4].Value)
+        [void]$builder.Append($match.Groups[5].Value)
+        $cursor = $match.Index + $match.Length
+    }
+    [void]$builder.Append($text.Substring($cursor))
+    # UTF-8 without BOM: MSBuild reads either, but a BOM shows up as a spurious
+    # diff line for reviewers.
+    [IO.File]::WriteAllText($propsPath, $builder.ToString(), (New-Object System.Text.UTF8Encoding($false)))
     Write-Host "Version set to $target in Directory.Build.props"
 }
 
 $readmePath = Join-Path $repo 'README.md'
 if (-not $DryRun -and (Test-Path $readmePath)) {
     $readme = [IO.File]::ReadAllText($readmePath)
-    $updated = [regex]::Replace($readme, '(Build-Bundle\.ps1 -Version )\d+\.\d+\.\d+', "`${1}$target")
-    $updated = [regex]::Replace($updated, '(актуальная версия — `)\d+\.\d+\.\d+`', "`${1}$target`")
+    $buildExample = '(Build-Bundle\.ps1 -Version )\d+\.\d+\.\d+'
+    $updated = [regex]::Replace($readme, $buildExample, ('$1' + $target))
     if ($updated -ne $readme) {
         [IO.File]::WriteAllText($readmePath, $updated, (New-Object System.Text.UTF8Encoding($false)))
-        Write-Host "Updated version examples in README.md"
+        Write-Host 'Updated version examples in README.md'
     }
 }
 
 if ($Tag) {
-    $tagName = if ($Tag -match '^v') { $Tag } else { "v$Tag" }
+    if ($Tag -match '^v') { $tagName = $Tag } else { $tagName = "v$Tag" }
     if ($tagName -ne "v$target") {
         throw "Tag $tagName does not match resolved version $target."
     }
@@ -95,11 +108,9 @@ if ($Tag) {
 }
 
 if ($DryRun) {
-    # Written to the success stream so callers can capture it: Write-Host would
-    # land on the information stream and be invisible to a pipeline.
+    # Success stream, not Write-Host: callers capture this from a pipeline.
     Write-Output "resolved=$target"
 } else {
-    # Machine-readable output for the workflow.
     if ($env:GITHUB_OUTPUT) {
         "version=$target" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
     }
