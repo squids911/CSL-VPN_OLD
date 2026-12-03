@@ -23,26 +23,29 @@ $repo = Split-Path $PSScriptRoot -Parent
 $propsPath = Join-Path $repo 'Directory.Build.props'
 if (-not (Test-Path $propsPath)) { throw "Directory.Build.props not found at $propsPath" }
 
-$names = 'Version', 'AssemblyVersion', 'FileVersion', 'InformationalVersion'
-# Deliberately unanchored: Windows runners check the file out with CRLF, and a
-# `$` anchor would then reject every line.
-$pattern = '(?m)^(\s*<(' + ($names -join '|') + '>)(\d+\.\d+\.\d+)(\.0)?(</(' + ($names -join '|') + ')>)'
-
+$names = @('Version', 'AssemblyVersion', 'FileVersion', 'InformationalVersion')
+$alternation = $names -join '|'
+# Deliberately unanchored at the end: Windows runners check the file out with
+# CRLF, and a `$` anchor would then reject every line.
+# Groups: 1 = leading whitespace, "name" = element name, 2 = version,
+# 3 = optional ".0" build suffix, 4 = closing tag, which is matched back to the
+# captured element name.
+$pattern = '(?m)^(\s*)<(?<name>' + $alternation + ')(\d+\.\d+\.\d+)(\.0)?(</\k<name>)'
 $text = [IO.File]::ReadAllText($propsPath)
 $found = [regex]::Matches($text, $pattern)
 if ($found.Count -eq 0) {
     throw "No version properties found in $propsPath. Expected <Version>, <AssemblyVersion>, <FileVersion> and <InformationalVersion> entries."
 }
 
-$current = $found[0].Groups[3].Value
+$current = $found[0].Groups[2].Value
 # Every property must agree before we rewrite them; a partially bumped file is
 # worse than a loud failure.
 foreach ($match in $found) {
-    if ($match.Groups[3].Value -ne $current) {
-        throw "Inconsistent versions in Directory.Build.props: $current vs $($match.Groups[3].Value). Align them first."
+    if ($match.Groups[2].Value -ne $current) {
+        throw "Inconsistent versions in Directory.Build.props: $current vs $($match.Groups[2].Value). Align them first."
     }
 }
-$seen = @($found | ForEach-Object { $_.Groups[2].Value } | Sort-Object -Unique)
+$seen = @($found | ForEach-Object { $_.Groups['name'].Value.TrimEnd('>') } | Sort-Object -Unique)
 if ($seen.Count -ne $names.Count) {
     throw "Expected all of $($names -join ', ') in Directory.Build.props; found $($seen -join ', ')."
 }
@@ -71,10 +74,11 @@ if ($target -eq $current) {
     foreach ($match in $found) {
         [void]$builder.Append($text.Substring($cursor, $match.Index - $cursor))
         [void]$builder.Append($match.Groups[1].Value)
-        [void]$builder.Append($match.Groups[2].Value)
+        [void]$builder.Append('<')
+        [void]$builder.Append($match.Groups['name'].Value)
         [void]$builder.Append($target)
+        [void]$builder.Append($match.Groups[3].Value)
         [void]$builder.Append($match.Groups[4].Value)
-        [void]$builder.Append($match.Groups[5].Value)
         $cursor = $match.Index + $match.Length
     }
     [void]$builder.Append($text.Substring($cursor))
