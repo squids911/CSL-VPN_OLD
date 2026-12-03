@@ -25,7 +25,7 @@ public sealed class SoftEtherTunnelManager(
     private readonly SemaphoreSlim _gate = new(1, 1);
     private string? _appliedFingerprint;
 
-    public bool Enabled => configuration.GetValue("Tunnel:Enabled", false);
+    public bool Enabled => configuration.GetValue("Tunnel:Enabled", true);
     public string Server => configuration["Tunnel:Server"] ?? "v.csl.by:5555";
     public string Hub => configuration["Tunnel:Hub"] ?? "CSL";
     public string NicName => configuration["Tunnel:NicName"] ?? "CSLVPN";

@@ -6,17 +6,17 @@ concurrency:
 
 on:
   push:
-    branches: [main, develop, 'feature/*', 'fix/*', 'integration/admin-ui-main']
+    branches: [main, develop, 'feature/**', 'fix/**', 'release/**', 'integration/**', 'arena/**']
   pull_request:
-    branches: [main, develop, integration/admin-ui-main]
+    branches: [main, develop]
   workflow_dispatch:
 
 jobs:
   dotnet:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-dotnet@v5
         with:
           dotnet-version: 10.0.x
       - name: Test shared code
@@ -35,8 +35,8 @@ jobs:
   installer:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-dotnet@v5
         with:
           dotnet-version: 10.0.x
       - name: Install packaging tools
@@ -61,7 +61,7 @@ jobs:
           $actual = (Get-FileHash $setup.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
           if ($expected -ne $actual) { throw "Installer SHA-256 mismatch. Expected $expected, got $actual." }
           Get-Content packaging/out/SHA256SUMS.txt
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with:
           name: CSL-VPN-Windows-Installer-CI
           path: |
@@ -87,12 +87,12 @@ jobs:
           --health-timeout 5s
           --health-retries 10
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-dotnet@v5
         with:
           dotnet-version: 10.0.x
       - name: Validate server updater shell scripts
-        run: bash -n deploy/update-server.sh deploy/install-updater.sh
+        run: bash -n deploy/update-server.sh deploy/install-updater.sh deploy/sync-antispoof.sh deploy/install-antispoof.sh
       - name: Ensure updater rollback never drops or restores the database
         shell: bash
         run: |

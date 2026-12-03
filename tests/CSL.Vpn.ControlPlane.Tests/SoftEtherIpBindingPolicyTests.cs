@@ -55,4 +55,19 @@ public sealed class SoftEtherIpBindingPolicyTests
         Assert.Equal((uint)0, rule["Protocol_u32"]);
         Assert.False(rule.ContainsKey("DestIpAddress_ip"));
     }
+
+    [Theory]
+    [InlineData("https://10.254.100.252:443/api/", "CSL", "secret", true)]
+    [InlineData("http://10.254.100.252:443/api/", "CSL", "secret", false)]
+    [InlineData("https://10.254.100.252:443/", "CSL", "secret", false)]
+    [InlineData("https://10.254.100.252:443/api/", "", "secret", false)]
+    [InlineData("https://10.254.100.252:443/api/", "CSL", "", false)]
+    [InlineData("not-a-url", "CSL", "secret", false)]
+    public void Misconfiguration_is_detected_before_any_softether_call(
+        string apiUrl, string hubName, string adminPassword, bool expected)
+    {
+        Assert.Equal(expected,
+            SoftEtherIpBindingService.IsConfigurationValid(
+                apiUrl, hubName, adminPassword));
+    }
 }

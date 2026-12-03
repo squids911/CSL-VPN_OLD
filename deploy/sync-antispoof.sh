@@ -7,7 +7,7 @@
 # (unassigned pool addresses, the gateway 10.255.0.1, LAN or public spoofs)
 # is dropped. IPv6 on the tap is dropped entirely (the VPN is IPv4-only).
 #
-# Installed by hand on the CSL VPN host; systemd units:
+# Installed by deploy/install-antispoof.sh on the CSL VPN host; systemd units:
 #   csl-vpn-antispoof.service  (oneshot: create set + rules, idempotent)
 #   csl-vpn-antispoof-sync.timer  (every 30s: refresh set from PostgreSQL)
 set -eu
@@ -17,7 +17,24 @@ exec 9>/run/csl-vpn-antispoof.lock
 flock -n 9 || exit 0
 
 SET=cslvpn-active
-TAP=tap_tap_csl
+TAP="${CSLVPN_TAP:-tap_tap_csl}"
+ENV_FILE="${CSLVPN_ENV_FILE:-/opt/csl-vpn/deploy/.env}"
+
+# Database coordinates follow deploy/.env; the defaults match the documented
+# installation so an existing host keeps working without changes.
+env_value() {
+    key="$1"; default="$2"; value=""
+    if [ -f "$ENV_FILE" ]; then
+        value="$(sed -n "s/^[[:space:]]*${key}[[:space:]]*=[[:space:]]*//p" "$ENV_FILE" | tail -n 1 \
+            | sed -e 's/[[:space:]]*$//' -e 's/^["'"'"']//' -e 's/["'"'"']$//')"
+    fi
+    printf '%s' "${value:-$default}"
+}
+
+PROJECT="$(env_value COMPOSE_PROJECT_NAME deploy)"
+DB_CONTAINER="${CSLVPN_DB_CONTAINER:-${PROJECT}-db-1}"
+DB_USER="$(env_value POSTGRES_USER cslvpn)"
+DB_NAME="$(env_value POSTGRES_DB cslvpn)"
 
 ipset create "$SET" hash:ip -exist
 
@@ -33,7 +50,7 @@ done
 TMP=$(mktemp)
 trap 'rm -f "$TMP"' EXIT
 echo "create ${SET}-new hash:ip -exist" > "$TMP"
-docker exec deploy-db-1 psql -U cslvpn -d cslvpn -tAc \
+docker exec "$DB_CONTAINER" psql -U "$DB_USER" -d "$DB_NAME" -tAc \
     "SELECT 'add ${SET}-new ' || host(address) FROM address_pool WHERE reserved_by IS NOT NULL" >> "$TMP"
 ipset restore < "$TMP"
 ipset swap "${SET}-new" "$SET"

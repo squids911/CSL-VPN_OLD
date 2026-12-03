@@ -31,24 +31,32 @@ OVERRIDE="$STATE_ROOT/install-compose.override.yaml"
 cat >"$OVERRIDE" <<YAML
 services:
   api:
-    image: deploy-api:pr13-updates
+    image: deploy-api:install
     build:
       context: "$REPO_ROOT"
       dockerfile: src/CSL.Vpn.ControlPlane/Dockerfile
 YAML
+API_ADDRESS="$(sed -n 's/^[[:space:]]*API_BIND_ADDRESS[[:space:]]*=[[:space:]]*//p' "$DEPLOY_ROOT/deploy/.env" | tail -n 1)"
+API_PORT_VALUE="$(sed -n 's/^[[:space:]]*API_PORT[[:space:]]*=[[:space:]]*//p' "$DEPLOY_ROOT/deploy/.env" | tail -n 1)"
+API_ADDRESS="${API_ADDRESS:-10.254.100.252}"
+API_PORT_VALUE="${API_PORT_VALUE:-8088}"
+
 docker compose --env-file "$DEPLOY_ROOT/deploy/.env" \
   -f "$REPO_ROOT/deploy/compose.yaml" -f "$OVERRIDE" config -q
 docker compose --env-file "$DEPLOY_ROOT/deploy/.env" \
   -f "$REPO_ROOT/deploy/compose.yaml" -f "$OVERRIDE" up -d --no-deps --force-recreate --build api
 ready=0
 for _ in $(seq 1 30); do
-  if curl -fsS http://10.254.100.252:8088/health/ready >/dev/null; then ready=1; break; fi
+  if curl -fsS "http://${API_ADDRESS}:${API_PORT_VALUE}/health/ready" >/dev/null; then ready=1; break; fi
   sleep 2
 done
 if [[ "$ready" -ne 1 ]]; then
   echo "API did not become ready after enabling the updater mount." >&2
   exit 1
 fi
+
+# Anti-spoofing is part of the host deployment, not an optional manual step.
+"$REPO_ROOT/deploy/install-antispoof.sh"
 printf '%s\n' "$REPO_ROOT" >"$STATE_ROOT/current-source"
 chmod 0644 "$STATE_ROOT/current-source"
 

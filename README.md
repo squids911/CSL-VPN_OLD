@@ -4,7 +4,9 @@ CSL VPN is a centrally managed Ethernet/L2 VPN for Windows clients, built around
 
 ## Current release
 
-**Version: 1.0.0**
+**Version: 1.0.2**
+
+The release version is defined once in [`Directory.Build.props`](Directory.Build.props). The installer build derives its own version from that file or from the release tag.
 
 The repository contains the ASP.NET Core control plane, PostgreSQL migrations, Windows LocalSystem agent, tray application, SoftEther client payload builder, administration UI, and Windows x64 installer.
 
@@ -30,12 +32,13 @@ The repository contains the ASP.NET Core control plane, PostgreSQL migrations, W
 Requires .NET 10 SDK, 7-Zip, and Inno Setup 6 on Windows.
 
 ```powershell
-./packaging/Build-Bundle.ps1 -Version 1.0.0
+$version = ([xml](Get-Content Directory.Build.props -Raw)).Project.PropertyGroup.Version
+./packaging/Build-Bundle.ps1 -Version $version
 ```
 
-Output: `packaging/out/CSL-VPN-Setup-1.0.0.exe` and `SHA256SUMS.txt`.
+Output: `packaging/out/CSL-VPN-Setup-<version>.exe` and `SHA256SUMS.txt`.
 
-CI runs shared/control-plane/Windows service tests, API integration tests against PostgreSQL, and a complete Windows installer build. Tagging `v1.0.0` triggers the release workflow.
+CI runs shared/control-plane/Windows service tests, API integration tests against PostgreSQL, and a complete Windows installer build. Tagging `v1.0.2` (or any newer `v*` tag) triggers the release workflow.
 
 ## Production validation boundary
 

@@ -1,8 +1,8 @@
 #ifndef AppVersion
-  #define AppVersion "1.0.1"
+  #define AppVersion "0.0.0-dev"
 #endif
 #ifndef FileVersion
-  #define FileVersion "1.0.1.0"
+  #define FileVersion "0.0.0.0"
 #endif
 #ifndef StageDir
   #define StageDir "out\stage"

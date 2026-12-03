@@ -42,14 +42,17 @@ public sealed class SoftEtherIpBindingService(
             await reset.ExecuteNonQueryAsync(stoppingToken);
         }
 
-        if (!Uri.TryCreate(_apiUrl, UriKind.Absolute, out var uri) ||
-            uri.Scheme != Uri.UriSchemeHttps ||
-            !uri.AbsolutePath.EndsWith("/api/", StringComparison.Ordinal) ||
-            string.IsNullOrWhiteSpace(_hubName) ||
-            string.IsNullOrEmpty(_adminPassword))
+        if (!IsConfigurationValid(_apiUrl, _hubName, _adminPassword))
         {
-            throw new InvalidOperationException(
-                "SoftEther IP binding requires an HTTPS /api/ URL, HubName and AdminPassword.");
+            // Readiness has already been cleared above, so RADIUS is fail-closed.
+            // Do not throw: an unhandled exception in a BackgroundService stops
+            // the whole host (enrollment, sessions and the admin UI) and would
+            // turn a configuration typo into a full control-plane outage.
+            logger.LogCritical(
+                "SoftEther IP binding is enabled but misconfigured (ApiUrl, HubName or AdminPassword). " +
+                "Reconciliation is stopped and RADIUS remains fail-closed for every device until the " +
+                "configuration is fixed and the API is restarted.");
+            return;
         }
 
         while (!stoppingToken.IsCancellationRequested)
@@ -66,6 +69,18 @@ public sealed class SoftEtherIpBindingService(
             await Task.Delay(TimeSpan.FromSeconds(15), stoppingToken);
         }
     }
+
+    /// <summary>
+    /// SoftEther admin API access requires HTTPS /api/, a hub name and an
+    /// administrator password. Exposed for unit tests so the fail-closed
+    /// configuration guard stays covered.
+    /// </summary>
+    public static bool IsConfigurationValid(string apiUrl, string hubName, string adminPassword) =>
+        Uri.TryCreate(apiUrl, UriKind.Absolute, out var uri) &&
+        uri.Scheme == Uri.UriSchemeHttps &&
+        uri.AbsolutePath.EndsWith("/api/", StringComparison.Ordinal) &&
+        !string.IsNullOrWhiteSpace(hubName) &&
+        !string.IsNullOrEmpty(adminPassword);
 
     private async Task ReconcileAsync(CancellationToken cancellationToken)
     {

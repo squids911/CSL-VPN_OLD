@@ -21,7 +21,7 @@ If the shared password is rejected, the tray prompts again. If the device creden
 
 ## Data plane
 
-The installer enables the SoftEther tunnel. The service creates virtual NIC `CSLVPN` and connection account `CSLVPN`, authenticates to hub `CSL` using the device GUID and per-device credential through RADIUS, then configures the control-plane-assigned IPv4 address with no default gateway. The tunnel and its network behavior still require real Windows hardware validation, including reconnects, adapter lifecycle, MTU, and two-client L2 traffic.
+The SoftEther tunnel is enabled by default (payload `Tunnel.Enabled: true`). The installer records the administrator's choice in `C:\ProgramData\CSL VPN\tunnel-enabled.txt`: keep that file at `false` to keep the tunnel disabled across upgrades and reinstalls. Upgrades from 1.0.2 and earlier, which shipped `false` but never connected the tunnel, enable it once. The service creates virtual NIC `CSLVPN` and connection account `CSLVPN`, authenticates to hub `CSL` using the device GUID and per-device credential through RADIUS, then configures the control-plane-assigned IPv4 address with no default gateway. The tunnel and its network behavior still require real Windows hardware validation, including reconnects, adapter lifecycle, MTU, and two-client L2 traffic.
 
 ## Reinstall behaviour
 

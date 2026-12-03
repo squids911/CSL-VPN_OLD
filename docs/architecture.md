@@ -6,6 +6,29 @@ The control plane is an ASP.NET Core API with PostgreSQL. Devices enroll automat
 
 Future credentials must be generated with a cryptographically secure random generator, stored only as hashes, transmitted only over authenticated TLS, and revocable. First-time enrollment is password-authorized; subsequent client starts use the persisted per-device credential. Device IP allocation must use a database transaction/locking strategy to avoid duplicate leases under concurrent enrollments.
 
+### Enrollment trust model
+
+`POST /enroll` authenticates the *shared network password*, not the caller. The
+device GUID is supplied by the client, so the endpoint deliberately trusts the
+holder of the password to create an identity, and:
+
+- a new GUID creates a new device with its own address and credential;
+- an existing non-revoked GUID is treated as the same install: its credential
+  rotates and its active session ends (re-enrollment never silently rebinds a
+  live device to another machine, but it does invalidate the old credential);
+- a GUID revoked as `inactive` may enroll again and receives a new lease;
+- a GUID revoked as `admin` is rejected with `device_revoked` (403).
+
+Mitigations: enrollment is rate-limited per client IP (30/min behind a trusted
+proxy), the password is verified with PBKDF2-SHA256 at 600 000 iterations
+(work is paid before any database write), display names are unique, and a
+re-enrolled device stays RADIUS-closed until the SoftEther ACL for its current
+address is read back. Residual risk: anyone with the shared password can enroll
+an arbitrary number of devices until the administrator rotates it, and can
+trigger credential rotation for a known GUID. Rotating the shared password
+does not affect already enrolled devices; revoking devices and watching the
+admin UI device list is the operational control.
+
 ## Network placement
 
 NPM is the planned public TLS edge. It forwards requests to the API over the private LAN at `10.254.100.252:8088`. PostgreSQL stays inside the Compose network. The API's host port must be restricted to NPM and trusted administration sources by the host firewall.

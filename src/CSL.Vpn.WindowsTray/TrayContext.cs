@@ -90,6 +90,7 @@ internal sealed class TrayContext : ApplicationContext
                 "checking" => "Updates: checking...",
                 "downloading" => "Updates: downloading...",
                 "installing" => "Updates: installing...",
+                "manual" => "Updates: manual install required",
                 "current" => "Updates: up to date",
                 "error" => "Updates: check failed",
                 _ => "Check for updates...",
@@ -112,7 +113,8 @@ internal sealed class TrayContext : ApplicationContext
             await writer.WriteLineAsync("check");
             await writer.FlushAsync();
             MessageBox.Show(
-                "The update check has been requested. The installer will run automatically if a newer verified release is available.",
+                "The update check has been requested. A newer release is downloaded and verified automatically; " +
+                "until CSL VPN is Authenticode-signed it must then be installed manually.",
                 "CSL VPN", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
         catch (Exception exception) when (exception is IOException or TimeoutException or UnauthorizedAccessException)

@@ -101,4 +101,28 @@ public sealed class SoftEtherTunnelManagerTests
         Assert.False(SoftEtherOutput.IsConnected("Session Status: Connecting"));
         Assert.False(SoftEtherOutput.IsConnected("Session Status: Connection Failed"));
     }
+
+    [Fact]
+    public void Tunnel_is_enabled_by_default_when_the_configuration_omits_it()
+    {
+        var configuration = new Microsoft.Extensions.Configuration.ConfigurationBuilder().Build();
+        var manager = new SoftEtherTunnelManager(
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<SoftEtherTunnelManager>.Instance,
+            configuration);
+
+        Assert.True(manager.Enabled);
+    }
+
+    [Fact]
+    public void Tunnel_can_still_be_disabled_explicitly()
+    {
+        var configuration = new Microsoft.Extensions.Configuration.ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?> { ["Tunnel:Enabled"] = "false" })
+            .Build();
+        var manager = new SoftEtherTunnelManager(
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<SoftEtherTunnelManager>.Instance,
+            configuration);
+
+        Assert.False(manager.Enabled);
+    }
 }
