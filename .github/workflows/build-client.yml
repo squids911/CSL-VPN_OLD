@@ -97,6 +97,11 @@ jobs:
           } else {
             $version = ./packaging/Set-Version.ps1 -Bump $bump -DryRun | Select-String '^resolved=' | ForEach-Object { $_.Line -replace '^resolved=', '' }
             $commit = if ($bump -eq 'none') { 'false' } else { 'true' }
+            if (-not $commit -and -not $release) {
+              # Unreleased builds keep the -ci suffix so their artifacts can never
+              # be mistaken for a published release.
+              $version = "$version-ci.${{ github.run_number }}"
+            }
           }
 
           if (-not $version) { throw 'Could not resolve a version.' }
