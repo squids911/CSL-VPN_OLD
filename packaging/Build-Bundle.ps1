@@ -229,6 +229,12 @@ if ($LASTEXITCODE -ne 0) { throw "Inno Setup compilation failed: $LASTEXITCODE" 
 $setupExe = Join-Path $out "CSL-VPN-Setup-$packageVersion.exe"
 if (-not (Test-Path $setupExe)) { throw "Installer output missing: $setupExe" }
 
+# There is exactly one deliverable: the setup executable. It must carry the
+# SoftEther payload inside, otherwise a clean machine cannot install the client.
+if ((Get-Item $setupExe).Length -lt 50MB) {
+    throw "Installer is unexpectedly small ($((Get-Item $setupExe).Length) bytes); the SoftEther payload is missing."
+}
+
 # Optional Authenticode signing. Both values come from the environment so no
 # certificate material is ever stored in the repository. Clients only install
 # silently when the signer matches Updater:PinnedSignerSubject.
@@ -264,19 +270,9 @@ if ($env:CSLVPN_SIGN_CERT_PATH) {
 
 $setupHash = (Get-FileHash $setupExe -Algorithm SHA256).Hash.ToLowerInvariant()
 $softEtherHash = $downloadHash
-# Client-only archive: the agent, the tray and the pinned SoftEther payload,
-# for machines where the full installer is not used.
-$clientZip = Join-Path $out "CSL-VPN-Client-$packageVersion.zip"
-if (Test-Path $clientZip) { Remove-Item $clientZip -Force }
-Compress-Archive -Path (Join-Path $stage 'agent'), (Join-Path $stage 'tray'),
-    (Join-Path $stage 'softether'), (Join-Path $stage 'README.txt') -DestinationPath $clientZip -CompressionLevel Optimal
-if (-not (Test-Path $clientZip)) { throw "Client archive was not created: $clientZip" }
-$clientHash = (Get-FileHash $clientZip -Algorithm SHA256).Hash.ToLowerInvariant()
-Write-Host ("Client archive ready: {0} ({1:N0} bytes)" -f $clientZip, (Get-Item $clientZip).Length)
 
 @"
 $setupHash  $(Split-Path $setupExe -Leaf)
-$clientHash  $(Split-Path $clientZip -Leaf)
 $softEtherHash  $softEtherFile
 SoftEther signer: $($signature.SignerCertificate.Subject)
 "@ | Set-Content -Path (Join-Path $out 'SHA256SUMS.txt') -Encoding ascii

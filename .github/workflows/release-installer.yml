@@ -69,7 +69,6 @@ jobs:
           name: CSL-VPN-Windows-Installer-${{ steps.tag.outputs.tag }}
           path: |
             packaging/out/CSL-VPN-Setup-*.exe
-            packaging/out/CSL-VPN-Client-*.zip
             packaging/out/SHA256SUMS.txt
           if-no-files-found: error
           retention-days: 30
@@ -83,5 +82,4 @@ jobs:
           generate_release_notes: true
           files: |
             packaging/out/CSL-VPN-Setup-*.exe
-            packaging/out/CSL-VPN-Client-*.zip
             packaging/out/SHA256SUMS.txt
