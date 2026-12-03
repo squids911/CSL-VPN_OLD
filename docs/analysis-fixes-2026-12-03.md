@@ -22,6 +22,11 @@ the remaining work stays visible.
 | §5.14 missing repo artefacts | Added `CSL.Vpn.slnx`, `.editorconfig`, `SECURITY.md`, `LICENSE` (proprietary CSL), `.github/dependabot.yml` | repo root, `.github/` |
 | §3.3 dead table | Migration `0007_drop_enrollment_codes.sql` removes the unused `enrollment_codes` table; migration tests updated | `db/migrations/`, `tests/…/MigrationRunnerTests.cs` |
 
+## CI
+
+All three jobs (`dotnet`, `installer`, `integration`) pass on PR #30:
+<https://github.com/squids911/CSL-VPN/pull/30>.
+
 ## Verified by tests
 
 - `Misconfiguration_is_detected_before_any_softether_call` (6 cases) — configuration guard.

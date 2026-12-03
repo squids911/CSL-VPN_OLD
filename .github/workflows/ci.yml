@@ -61,7 +61,7 @@ jobs:
           $actual = (Get-FileHash $setup.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
           if ($expected -ne $actual) { throw "Installer SHA-256 mismatch. Expected $expected, got $actual." }
           Get-Content packaging/out/SHA256SUMS.txt
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@v6
         with:
           name: CSL-VPN-Windows-Installer-CI
           path: |
